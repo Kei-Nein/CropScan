@@ -120,8 +120,8 @@ namespace VibeCropper
             var resHint = new Label { Dock = DockStyle.Bottom, Height = Ui.S(22), ForeColor = Ui.Dim, TextAlign = ContentAlignment.MiddleCenter, Text = "Finished photo" };
             ed.Controls.Add(editor); ed.Controls.Add(edHint); ed.Controls.Add(tools); ed.Controls.Add(resHint); ed.Controls.Add(result);
             p2.Controls.Add(wall); p2.Controls.Add(wallTop); p2.Controls.Add(ed);
-            tabs.Deselecting += (s, e) => { if (tabs.SelectedIndex == 2) StoreFields(); };
-            tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedIndex == 2) { FillTags(); if (tagWall.Current == null && tagWall.Items.Count > 0) tagWall.Go(0); } else if (tabs.SelectedIndex == 1) FillWall(); else if (cur != null) ShowScan(cur); };
+            tabs.Deselecting += (s, e) => { if (tabs.SelectedIndex == 2) { StoreFields(); CropMode(false); } };
+            tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedIndex == 2) { tagBox = null; FillTags(); if (tagWall.Current == null && tagWall.Items.Count > 0) tagWall.Go(0); } else if (tabs.SelectedIndex == 1) FillWall(); else if (cur != null) ShowScan(cur); };
             Controls.Add(tabs); Controls.Add(top);
         }
 
@@ -157,7 +157,7 @@ namespace VibeCropper
             try { files = Directory.GetFiles(dir).Where(f => ext.Contains(Path.GetExtension(f).ToLowerInvariant())).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToArray(); }
             catch (Exception ex) { MessageBox.Show(this, "That folder can't be read.\n\n" + ex.Message, Text); return; }
             if (files.Length == 0) { MessageBox.Show(this, "No pictures were found in that folder.", Text); return; }
-            StoreFields(); lock (faceQ) { faceQ.Clear(); facesLeft = 0; } tagWall.Current = null; tagBox = null;
+            StoreFields(); lock (faceQ) { faceQ.Clear(); facesLeft = 0; } CropMode(false); shown4 = null; tagCrop.Image = null; tagWall.Current = null; tagBox = null;
             lock (jobs) jobs.Clear(); pending = 0; total = 0; undo.Clear(); cur = null; canvas.Image = null; editor.Image = null; editor.Selected = null; wall.Current = null;
             inDir = dir; var parent = Directory.GetParent(dir); outDir = Path.Combine(parent == null ? dir : parent.FullName, "Cropped photos");
             scans.Clear(); foreach (var f in files) scans.Add(new ScanItem { Path = f });
@@ -180,7 +180,7 @@ namespace VibeCropper
         static float[] Unpack(string s) { if (s == "") return null; var b = Convert.FromBase64String(s); var p = new float[b.Length / 4]; Buffer.BlockCopy(b, 0, p, 0, b.Length); return p; }
         void SaveProgress()
         {
-            if (inDir == null) return; var I = CultureInfo.InvariantCulture; var l = new List<string> { "VibeCropper 1", "OUT\t" + outDir, "SET\t" + split.Value + "\t" + trim.Value };
+            if (inDir == null) return; var I = CultureInfo.InvariantCulture; var l = new List<string> { "VibeCropper 1", "OUT\t" + outDir, "SET\t" + split.Value + "\t" + trim.Value + "\t" + (showFaces.Checked ? "1" : "0") };
             foreach (var s in scans.Where(x => x.Done))
             {
                 l.Add("SCAN\t" + Path.GetFileName(s.Path) + "\t" + (s.Edited ? 1 : 0) + "\t" + (s.NeedsSave ? 1 : 0));
@@ -204,7 +204,7 @@ namespace VibeCropper
                 {
                     var p = line.Split('\t');
                     if (p[0] == "OUT") outDir = p[1];
-                    else if (p[0] == "SET") { split.Value = int.Parse(p[1]); trim.Value = int.Parse(p[2]); }
+                    else if (p[0] == "SET") { if (p.Length > 3) showFaces.Checked = p[3] == "1"; split.Value = int.Parse(p[1]); trim.Value = int.Parse(p[2]); }
                     else if (p[0] == "SCAN") { if (map.TryGetValue(p[1], out s)) { s.Done = true; s.Edited = p[2] == "1"; s.NeedsSave = p[3] == "1"; } }
                     else if (p[0] == "BOX" && s != null)
                     {
@@ -297,10 +297,10 @@ namespace VibeCropper
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 Bitmap b = null; double k = 1; string err = null;
-                try { var im = WorkImage.Load(s.Path, c == editor ? 220 : 150); b = im.ToBitmap(); k = im.Scale; } catch (Exception ex) { err = ex.Message; }
+                try { var im = WorkImage.Load(s.Path, c == canvas ? 150 : 220); b = im.ToBitmap(); k = im.Scale; } catch (Exception ex) { err = ex.Message; }
                 Ui1(() =>
                 {
-                    if ((c == canvas ? shown1 : shown2) != s) { if (b != null) b.Dispose(); return; }
+                    if ((c == canvas ? shown1 : c == tagCrop ? shown4 : shown2) != s) { if (b != null) b.Dispose(); return; }
                     if (c.Image != null) c.Image.Dispose(); c.Image = b; c.ImgScale = k; if (err != null) c.Message = "This scan could not be opened: " + err; then(); c.FitView();
                 });
             });
@@ -356,9 +356,15 @@ namespace VibeCropper
         {
             if (undo.Count == 0) return; var u = undo.Pop(); if (!scans.Contains(u.Item1)) return;
             int at = wall.Current != null && wall.Current.Scan == u.Item1 ? u.Item1.Boxes.IndexOf(wall.Current.Box) : -1;
+            bool crop = cropping; int at3 = tabs.SelectedIndex == 2 && tagWall.Current != null && tagWall.Current.Scan == u.Item1 ? u.Item1.Boxes.IndexOf(tagWall.Current.Box) : -1;
             u.Item1.Boxes = u.Item2; u.Item1.Edited = u.Item3; Touch(u.Item1);
             foreach (var b in u.Item2) if (b.Thumb == null) { Queue(u.Item1, false); break; }
             if (at >= 0 && at < u.Item2.Count) { int i = wall.Items.FindIndex(x => x.Box == u.Item2[at]); if (i >= 0) wall.Go(i); }
+            if (at3 >= 0 && at3 < u.Item2.Count)
+            {
+                int i = tagWall.Items.FindIndex(x => x.Box == u.Item2[at3]); if (i < 0) { people.SelectedIndex = 0; i = tagWall.Items.FindIndex(x => x.Box == u.Item2[at3]); }
+                if (i >= 0) { tagWall.Go(i); if (crop) CropMode(true); }
+            }
         }
         void Touch(ScanItem s)
         {
@@ -367,7 +373,7 @@ namespace VibeCropper
         void BoxChanged(ScanItem s, PhotoBox b)
         {
             if (s == null || b == null) return; b.NeedsCheck = false; b.FacesDone = false; s.Edited = true;
-            var c = tabs.SelectedIndex == 1 ? editor : canvas; if (c.Image != null) b.Thumb = Cropper.Render(c.Image, c.ImgScale, b, 280, true);
+            var c = tabs.SelectedIndex == 2 ? tagCrop : tabs.SelectedIndex == 1 ? editor : canvas; if (c.Image != null) b.Thumb = Cropper.Render(c.Image, c.ImgScale, b, 280, true);
             Touch(s); if (c == editor) DrawResult();
         }
         GridEntry Active() { return tabs.SelectedIndex == 2 ? tagWall.Current : tabs.SelectedIndex == 1 ? wall.Current : strip.Current; }
@@ -478,6 +484,8 @@ namespace VibeCropper
 
         protected override bool ProcessCmdKey(ref Message m, Keys k)
         {
+            if (tabs.SelectedIndex == 2 && k == (Keys.Control | Keys.Z) && !(ActiveControl is TextBoxBase) && !(ActiveControl is ComboBox)) { Undo(); return true; }
+            if (tabs.SelectedIndex == 2 && k == Keys.Escape && cropping) { if (tagCrop.DrawMode) TagRedraw(false); else CropMode(false); return true; }
             if (tabs.SelectedIndex == 2) return base.ProcessCmdKey(ref m, k);      // letters belong to the text boxes here
             if (k == (Keys.Control | Keys.Z)) { Undo(); return true; }
             if (!(ActiveControl is TrackBar) || k == Keys.Space)

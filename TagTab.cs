@@ -11,7 +11,7 @@ namespace VibeCropper
     /// <summary>Shows a finished photo with its faces outlined; click a face to pick it, drag to mark one the program missed.</summary>
     public class FaceView : Control
     {
-        public Bitmap Image; public PhotoBox Box; public Face Picked; public event Action FacePicked; public event Action<PointF, double> FaceDrawn; Point? from; Point to;
+        public bool Squares = true; public Bitmap Image; public PhotoBox Box; public Face Picked; public event Action FacePicked; public event Action<PointF, double> FaceDrawn; Point? from; Point to;
         public FaceView() { SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true); BackColor = Ui.Back; }
         Rectangle Area() { if (Image == null) return Rectangle.Empty; double k = Math.Min((double)Width / Image.Width, (double)Height / Image.Height); int w = (int)(Image.Width * k), h = (int)(Image.Height * k); return new Rectangle((Width - w) / 2, (Height - h) / 2, w, h); }
         public RectangleF FaceRect(Face f) { var a = Area(); var p = Geo.ToPhoto(Box, f.X, f.Y); float s = (float)(f.Size / (Box.Turns % 2 == 0 ? Box.W : Box.H) * a.Width); return new RectangleF(a.X + p.X * a.Width - s / 2, a.Y + p.Y * a.Height - s / 2, s, s); }
@@ -19,7 +19,7 @@ namespace VibeCropper
         {
             var g = e.Graphics; g.Clear(BackColor); if (Image == null || Box == null) { TextRenderer.DrawText(g, "Click a photo on the left.", Font, ClientRectangle, Ui.Dim, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter); return; }
             g.InterpolationMode = InterpolationMode.HighQualityBilinear; g.DrawImage(Image, Area()); g.SmoothingMode = SmoothingMode.AntiAlias;
-            foreach (var f in Box.Faces.Where(f => Geo.Shows(Box, f)))
+            if (Squares) foreach (var f in Box.Faces.Where(f => Geo.Shows(Box, f)))
             {
                 var r = FaceRect(f); bool named = !string.IsNullOrEmpty(f.Name); var col = f == Picked ? Ui.Accent : named ? Ui.Good : f.Suggest != null ? Ui.Warn : Color.White;
                 using (var pen = new Pen(col, Ui.S(f == Picked ? 3 : 2))) g.DrawRectangle(pen, r.X, r.Y, r.Width, r.Height);
@@ -31,7 +31,7 @@ namespace VibeCropper
         }
         protected override void OnMouseDown(MouseEventArgs e)
         {
-            Focus(); if (Image == null || Box == null) return; var f = Box.Faces.Where(x => Geo.Shows(Box, x) && FaceRect(x).Contains(e.Location)).OrderBy(x => x.Size).FirstOrDefault();
+            Focus(); if (Image == null || Box == null || !Squares) return; var f = Box.Faces.Where(x => Geo.Shows(Box, x) && FaceRect(x).Contains(e.Location)).OrderBy(x => x.Size).FirstOrDefault();
             if (f != null) { Picked = f; Invalidate(); if (FacePicked != null) FacePicked(); } else { from = to = e.Location; }
         }
         protected override void OnMouseMove(MouseEventArgs e) { if (from != null) { to = e.Location; Invalidate(); } }
@@ -46,7 +46,7 @@ namespace VibeCropper
     public partial class MainForm
     {
         ListBox people; PhotoGrid tagWall; FaceView faceView; ComboBox faceName; TextBox tPeople, tPlace, tYear, tNotes; Label faceInfo; Button yes, no; bool filling; PhotoBox tagBox;
-        readonly LinkedList<ScanItem> faceQ = new LinkedList<ScanItem>(); int facesLeft; bool faceOk = true; ScanItem shown3;
+        readonly LinkedList<ScanItem> faceQ = new LinkedList<ScanItem>(); int facesLeft; bool faceOk = true, cropping; ScanItem shown3, shown4; ScanCanvas tagCrop; CheckBox showFaces; Button cropBtn, cropNew; Control faceRow; Label cropHint;
         const string AllPhotos = "All photos", Unnamed = "Faces without a name", Ask = "Is this them? (please confirm)", NoTags = "Photos with no tags yet";
 
         TabPage BuildTags()
@@ -67,13 +67,22 @@ namespace VibeCropper
             faceName.KeyDown += (s, e) => { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; NameFace(faceName.Text); } };
             faceInfo = Lbl(""); faceInfo.AutoSize = false; faceInfo.Width = Ui.S(590); faceInfo.Height = Ui.S(20);
             yes = Btn("Yes, that's them", (s, e) => { if (faceView.Picked != null) NameFace(faceView.Picked.Suggest ?? faceView.Picked.Name); }, true); no = Btn("No, someone else", (s, e) => NotThem());
-            var face = Flow(faceInfo, faceName, Btn("Name this face", (s, e) => NameFace(faceName.Text), true), yes, no, Btn("Not a face", (s, e) => DropFace())); face.Dock = DockStyle.Bottom;
+            var face = Flow(faceInfo, faceName, Btn("Name this face", (s, e) => NameFace(faceName.Text), true), yes, no, Btn("Not a face", (s, e) => DropFace())); face.Dock = DockStyle.Bottom; faceRow = face;
+
+            // cropping without leaving this tab
+            tagCrop = new ScanCanvas { Dock = DockStyle.Fill, ReplaceOnDraw = true, Focused1 = true, Visible = false };
+            tagCrop.BeforeEdit += () => PushUndo(tagWall.Current.Scan); tagCrop.EditFinished += () => { TagRedraw(false); BoxChanged(tagWall.Current.Scan, tagCrop.Selected); tagCrop.FitView(); };
+            showFaces = new CheckBox { Text = "Show squares around faces", Checked = true, AutoSize = true, ForeColor = Ui.Text, Margin = new Padding(Ui.S(6), Ui.S(9), Ui.S(12), 0) };
+            showFaces.CheckedChanged += (s, e) => { faceView.Squares = showFaces.Checked; faceRow.Visible = showFaces.Checked && !cropping; faceView.Invalidate(); changed = true; };
+            cropBtn = Btn("Edit crop", (s, e) => CropMode(!cropping)); cropNew = Btn("Draw a new box", (s, e) => TagRedraw(!tagCrop.DrawMode)); cropNew.Visible = false;
+            var top = Flow(showFaces, cropBtn, cropNew); top.Dock = DockStyle.Top;
+            cropHint = new Label { Dock = DockStyle.Bottom, Height = Ui.S(26), ForeColor = Ui.Dim, TextAlign = ContentAlignment.MiddleCenter, Visible = false, Text = "Drag the white squares to crop, drag inside to move, drag the blue dot to tilt" };
 
             tPeople = Box("Other people in the photo, separated by commas"); tPlace = Box("Place"); tYear = Box("Year, or a full date such as 1987-06-14"); tNotes = Box("Notes");
             var grid = new TableLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, ColumnCount = 2, Padding = new Padding(Ui.S(6)) }; grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             int r = 0; foreach (var kv in new[] { Tuple.Create("Other people", tPeople), Tuple.Create("Place", tPlace), Tuple.Create("Year or date", tYear), Tuple.Create("Notes", tNotes) }) { grid.Controls.Add(Lbl(kv.Item1), 0, r); grid.Controls.Add(kv.Item2, 1, r++); }
             var act = Flow(Btn("< Previous", (s, e) => { StoreFields(); tagWall.Step(-1); }), Btn("Next >", (s, e) => { StoreFields(); tagWall.Step(1); }, true), Btn("Copy place and year to this whole scan", (s, e) => CopyToScan()), Btn("Rotate 90°", (s, e) => Turn(1))); act.Dock = DockStyle.Bottom;
-            right.Controls.Add(faceView); right.Controls.Add(face); right.Controls.Add(grid); right.Controls.Add(act);
+            right.Controls.Add(faceView); right.Controls.Add(tagCrop); right.Controls.Add(top); right.Controls.Add(cropHint); right.Controls.Add(face); right.Controls.Add(grid); right.Controls.Add(act);
             p.Controls.Add(tagWall); p.Controls.Add(right); p.Controls.Add(people); FaceRow(); return p;
         }
         TextBox Box(string tip)
@@ -140,9 +149,21 @@ namespace VibeCropper
             string f = Filter(); int i0 = people.SelectedIndex; Func<PhotoBox, bool> show = b => i0 <= 0 || (i0 == 1 ? HasUnnamed(b) : i0 == 2 ? HasAsk(b) : i0 == 3 ? !Tags.Any(b) : Tags.People(b).Contains(f, StringComparer.CurrentCultureIgnoreCase)) || b == tagBox;
             tagWall.SetItems(scans.SelectMany(s => s.Boxes.Select((b, i) => new GridEntry { Scan = s, Box = b, Caption = Tags.People(b).Length > 0 ? string.Join(", ", Tags.People(b)) : s.Name + " #" + (i + 1) })).Where(g => show(g.Box)).ToList()); ShowTags();
         }
+        void CropMode(bool on)
+        {
+            var g = tagWall.Current; if (on && g == null) { status.Text = "Click a photo first."; return; }
+            if (on || cropping) TagRedraw(false); cropping = on; tagCrop.Visible = cropNew.Visible = cropHint.Visible = on; faceView.Visible = !on; faceRow.Visible = !on && showFaces.Checked; cropBtn.Text = on ? "Done cropping" : "Edit crop"; if (!on) return;
+            tagCrop.Boxes = g.Scan.Boxes; tagCrop.Selected = g.Box; tagCrop.ViewTurns = g.Box.Turns; if (shown4 == g.Scan && tagCrop.Image != null) { tagCrop.FitView(); return; }
+            shown4 = g.Scan; if (tagCrop.Image != null) tagCrop.Image.Dispose(); tagCrop.Image = null; tagCrop.Message = "Loading..."; tagCrop.Invalidate(); LoadInto(tagCrop, g.Scan, () => { });
+        }
+        void TagRedraw(bool on)
+        {
+            if (on && tagCrop.Image == null) return; tagCrop.DrawMode = on; tagCrop.Focused1 = !on; cropNew.Text = on ? "Cancel drawing" : "Draw a new box"; tagCrop.FitView(); if (on) status.Text = "Drag a box around this photo on the scan.";
+        }
         void ShowTags()
         {
             var g = tagWall.Current;
+            if (cropping) { if (g == null || tagCrop.Selected != g.Box) CropMode(false); else if (tagCrop.ViewTurns != g.Box.Turns) { tagCrop.ViewTurns = g.Box.Turns; tagCrop.FitView(); } }
             if (g == null) { tagBox = null; faceView.Box = null; faceView.Picked = null; if (faceView.Image != null) faceView.Image.Dispose(); faceView.Image = null; shown3 = null; faceView.Invalidate(); Fields(null); FaceRow(); return; }
             if (tagBox != g.Box) { tagBox = g.Box; faceView.Picked = g.Box.Faces.FirstOrDefault(f => string.IsNullOrEmpty(f.Name) && f.Suggest != null && Geo.Shows(g.Box, f)) ?? g.Box.Faces.FirstOrDefault(f => string.IsNullOrEmpty(f.Name) && Geo.Shows(g.Box, f)); Fields(g.Box); TagPicture(g); }
             else if (faceView.Picked != null && !g.Box.Faces.Contains(faceView.Picked)) faceView.Picked = null;
@@ -154,7 +175,7 @@ namespace VibeCropper
             ThreadPool.QueueUserWorkItem(_ =>
             {
                 Bitmap o = null; try { var im = WorkImage.Load(g.Scan.Path, 200); using (var b = im.ToBitmap()) o = Cropper.Render(b, im.Scale, snap, 1100, true); } catch (Exception) { return; }
-                Ui1(() => { if (tagBox != g.Box || tagBox.Turns != snap.Turns) { o.Dispose(); return; } if (faceView.Image != null) faceView.Image.Dispose(); faceView.Image = o; faceView.Invalidate(); });
+                Ui1(() => { if (tagBox != g.Box || tagBox.Turns != snap.Turns || tagBox.Cx != snap.Cx || tagBox.Cy != snap.Cy || tagBox.W != snap.W || tagBox.H != snap.H || tagBox.Angle != snap.Angle) { o.Dispose(); return; } if (faceView.Image != null) faceView.Image.Dispose(); faceView.Image = o; faceView.Invalidate(); });
             });
         }
         void Fields(PhotoBox b) { filling = true; tPeople.Text = b == null ? "" : b.People; tPlace.Text = b == null ? "" : b.Place; tYear.Text = b == null ? "" : b.Year; tNotes.Text = b == null ? "" : b.Notes; tYear.BackColor = Ui.Panel; filling = false; }

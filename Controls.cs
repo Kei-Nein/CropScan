@@ -23,6 +23,7 @@ namespace VibeCropper
         public PhotoBox Selected; public bool Focused1;   // zoom in on the selected photo
         public event Action SelectionChanged, BeforeEdit, Edited, EditFinished;
         public string Message = "";
+        public int ViewTurns;                     // quarter turns the scan is shown at, so a sideways photo can be cropped upright
         public bool DrawMode, ReplaceOnDraw;     // every drag draws a box; ReplaceOnDraw redraws the selected photo's box
         double z = 1, ox, oy; int drag = -1; PointF start; PhotoBox orig; bool changed;
         new const int Move = 8; const int Tilt = 9, Draw = 10;
@@ -42,14 +43,16 @@ namespace VibeCropper
                 var c = Selected.Corners(); double pad = Math.Max(Selected.W, Selected.H) * 0.12;
                 x0 = c.Min(p => p.X) - pad; x1 = c.Max(p => p.X) + pad; y0 = c.Min(p => p.Y) - pad; y1 = c.Max(p => p.Y) + pad;
             }
+            var v0 = Spin(x0, y0); var v1 = Spin(x1, y1); x0 = Math.Min(v0.X, v1.X); x1 = Math.Max(v0.X, v1.X); y0 = Math.Min(v0.Y, v1.Y); y1 = Math.Max(v0.Y, v1.Y);
             z = Math.Min((Width - Ui.S(24)) / (x1 - x0), (Height - Ui.S(24)) / (y1 - y0));
             ox = Width / 2.0 - (x0 + x1) / 2 * z; oy = Height / 2.0 - (y0 + y1) / 2 * z;
             Invalidate();
         }
         protected override void OnResize(EventArgs e) { base.OnResize(e); FitView(); }
 
-        PointF ToView(double x, double y) { return new PointF((float)(x * z + ox), (float)(y * z + oy)); }
-        PointF ToImg(Point p) { return new PointF((float)((p.X - ox) / z), (float)((p.Y - oy) / z)); }
+        PointF Spin(double x, double y) { for (int i = ((ViewTurns % 4) + 4) % 4; i > 0; i--) { double t = x; x = -y; y = t; } return new PointF((float)x, (float)y); }
+        PointF ToView(double x, double y) { var p = Spin(x, y); return new PointF((float)(p.X * z + ox), (float)(p.Y * z + oy)); }
+        PointF ToImg(Point p) { double x = (p.X - ox) / z, y = (p.Y - oy) / z; for (int i = ((ViewTurns % 4) + 4) % 4; i > 0; i--) { double t = x; x = y; y = -t; } return new PointF((float)x, (float)y); }
 
         // 0-3 corners, 4-7 edges (top, right, bottom, left), 8 unused, 9 tilt knob
         PointF[] Handles(PhotoBox b)
@@ -60,7 +63,7 @@ namespace VibeCropper
             h[8] = new PointF(-999, -999);
             double a = b.Angle * Math.PI / 180, d = Ui.S(26);
             // Knob sits inside the top edge so it is never off-screen.
-            h[9] = new PointF((float)(h[4].X - Math.Sin(a) * d), (float)(h[4].Y + Math.Cos(a) * d));
+            h[9] = ToView((c[0].X + c[1].X) / 2 - Math.Sin(a) * d / z, (c[0].Y + c[1].Y) / 2 + Math.Cos(a) * d / z);
             return h;
         }
 
@@ -73,7 +76,8 @@ namespace VibeCropper
                 return;
             }
             g.InterpolationMode = drag >= 0 ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBilinear; g.PixelOffsetMode = PixelOffsetMode.Half;
-            g.DrawImage(Image, (float)ox, (float)oy, (float)(Image.Width * ImgScale * z), (float)(Image.Height * ImgScale * z));
+            PointF o = ToView(0, 0), u = ToView(1000, 0), w = ToView(0, 1000);
+            using (var m = new Matrix((u.X - o.X) / 1000, (u.Y - o.Y) / 1000, (w.X - o.X) / 1000, (w.Y - o.Y) / 1000, o.X, o.Y)) { g.Transform = m; g.DrawImage(Image, 0f, 0f, (float)(Image.Width * ImgScale), (float)(Image.Height * ImgScale)); g.ResetTransform(); }
             g.SmoothingMode = SmoothingMode.AntiAlias;
             int n = 0;
             foreach (var b in Boxes)

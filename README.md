@@ -15,7 +15,7 @@ It needs 64-bit Windows 10 or 11, and there is nothing to install. The program i
 - **Automatic rotation.** Uses faces to work out which way is up. Photos without a clear face stay as scanned and are marked for checking.
 - **Manual fixes.** Rotate in 90° steps, straighten, redraw a crop, or drag several boxes on one scan to save each as its own photo.
 - **Face matching.** Name a face once and strong matches in other photos get the name. Less certain matches wait for your yes or no.
-- **Tags.** Add people, a place, a year or date, and notes. They are written into the JPEG files as standard XMP and EXIF metadata.
+- **Tags.** Add people, a place, a year or date, and notes. You can fix the crop and hide the face squares in the same tab. They are written into the JPEG files as standard XMP and EXIF metadata.
 
 Everything runs on your PC. The program doesn't upload your photos, and it never changes the original scans.
 
