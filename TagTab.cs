@@ -6,7 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace VibeCropper
+namespace VibeScanner
 {
     /// <summary>Shows a finished photo with its faces outlined; click a face to pick it, drag to mark one the program missed.</summary>
     public class FaceView : Control
@@ -46,7 +46,7 @@ namespace VibeCropper
     public partial class MainForm
     {
         ListBox people; PhotoGrid tagWall; FaceView faceView; ComboBox faceName; TextBox tPeople, tPlace, tYear, tNotes; Label faceInfo; Button yes, no; bool filling; PhotoBox tagBox;
-        readonly LinkedList<ScanItem> faceQ = new LinkedList<ScanItem>(); int facesLeft; bool faceOk = true, cropping; ScanItem shown3, shown4; ScanCanvas tagCrop; CheckBox showFaces; Button cropBtn, cropNew; Control faceRow; Label cropHint; Control tiltRow;
+        readonly LinkedList<ScanItem> faceQ = new LinkedList<ScanItem>(); int facesLeft; bool faceOk = true, cropping; ScanItem shown3, shown4; ScanCanvas tagCrop; CheckBox showFaces; Button cropBtn, cropNew; Control faceRow; Label cropHint; Control tiltRow; PhotoBox drawFrom;     // drawFrom: the crop as it was when drawing began
         const string AllPhotos = "All photos", Check = "Worth checking (orange dot)", Unnamed = "Faces without a name", Ask = "Is this them? (please confirm)", NoTags = "Photos with no tags yet";
 
         TabPage BuildTags()
@@ -70,8 +70,8 @@ namespace VibeCropper
             var face = Flow(faceInfo, faceName, Btn("Name this face", (s, e) => NameFace(faceName.Text), true), yes, no, Btn("Not a face", (s, e) => DropFace())); face.Dock = DockStyle.Bottom; faceRow = face;
 
             // cropping without leaving this tab
-            tagCrop = new ScanCanvas { Dock = DockStyle.Fill, ReplaceOnDraw = true, Focused1 = true, Visible = false };
-            tagCrop.BeforeEdit += () => PushUndo(tagWall.Current.Scan); tagCrop.EditFinished += () => { TagRedraw(false); BoxChanged(tagWall.Current.Scan, tagCrop.Selected); tagCrop.FitView(); SyncTilt(); };
+            tagCrop = new ScanCanvas { Dock = DockStyle.Fill, Focused1 = true, Visible = false };
+            tagCrop.BeforeEdit += () => PushUndo(tagWall.Current.Scan); tagCrop.EditFinished += () => { if (tagCrop.DrawMode) { BoxDrawn(); return; } BoxChanged(tagWall.Current.Scan, tagCrop.Selected); tagCrop.FitView(); SyncTilt(); };
             tilt = Slider(-150, 150, 0, 50); tilt.Width = Ui.S(300); tiltL = Lbl("Straighten 0.0°"); tiltL.AutoSize = false; tiltL.Width = Ui.S(110); bool tilting = false;
             tilt.MouseDown += (s, e) => { if (tagWall.Current != null) { PushUndo(tagWall.Current.Scan); tilting = true; } };
             tilt.ValueChanged += (s, e) =>
@@ -84,7 +84,7 @@ namespace VibeCropper
             tiltRow = Flow(tiltL, tilt); tiltRow.Dock = DockStyle.Bottom; tiltRow.Visible = false;
             showFaces = new CheckBox { Text = "Show squares around faces", Checked = true, AutoSize = true, ForeColor = Ui.Text, Margin = new Padding(Ui.S(6), Ui.S(9), Ui.S(12), 0) };
             showFaces.CheckedChanged += (s, e) => { faceView.Squares = showFaces.Checked; faceRow.Visible = showFaces.Checked && !cropping; faceView.Invalidate(); changed = true; };
-            cropBtn = Btn("Edit crop", (s, e) => CropMode(!cropping)); cropNew = Btn("Draw a new box", (s, e) => TagRedraw(!tagCrop.DrawMode)); cropNew.Visible = false;
+            cropBtn = Btn("Edit crop", (s, e) => CropMode(!cropping)); cropNew = Btn("Draw boxes", (s, e) => TagRedraw(!tagCrop.DrawMode)); cropNew.Visible = false;
             var top = Flow(showFaces, cropBtn, cropNew); top.Dock = DockStyle.Top;
             cropHint = new Label { Dock = DockStyle.Bottom, Height = Ui.S(26), ForeColor = Ui.Dim, TextAlign = ContentAlignment.MiddleCenter, Visible = false, Text = "Drag the white squares to crop, drag inside to move, drag the blue dot to tilt" };
 
@@ -169,7 +169,22 @@ namespace VibeCropper
         void SyncTilt() { loading = true; if (tagWall.Current != null) tilt.Value = Math.Max(-150, Math.Min(150, (int)Math.Round(-tagWall.Current.Box.Angle * 10))); tiltL.Text = "Straighten " + (tilt.Value / 10.0).ToString("0.0") + "°"; loading = false; }
         void TagRedraw(bool on)
         {
-            if (on && tagCrop.Image == null) return; tagCrop.DrawMode = on; tagCrop.Focused1 = !on; cropNew.Text = on ? "Cancel drawing" : "Draw a new box"; tagCrop.FitView(); if (on) status.Text = "Drag a box around this photo on the scan.";
+            if (on && (tagCrop.Image == null || tagCrop.Selected == null)) return; if (on && !tagCrop.DrawMode) drawFrom = ScanCanvas.Copy(tagCrop.Selected);
+            tagCrop.DrawMode = on; tagCrop.Focused1 = !on; tiltRow.Visible = cropping && !on; cropNew.Text = on ? "Done drawing" : "Draw boxes";
+            cropHint.Text = on ? "Drag a box around each photo. Every box is saved as its own picture." : "Drag the white squares to crop, drag inside to move, drag the blue dot to tilt"; tagCrop.FitView();
+        }
+        /// <summary>The first box drawn over the photo being edited becomes its new crop; every other box is a new photo.</summary>
+        void BoxDrawn()
+        {
+            var g = tagWall.Current; var n = tagCrop.Selected; var t = g.Box; if (n == t) return; tagCrop.Selected = t;
+            if (Math.Min(n.W, n.H) * tagCrop.Zoom < Ui.S(12)) { g.Scan.Boxes.Remove(n); undo.Pop(); tagCrop.Invalidate(); return; }      // a slip of the mouse
+            n.Turns = t.Turns; bool untouched = drawFrom != null && t.Cx == drawFrom.Cx && t.Cy == drawFrom.Cy && t.W == drawFrom.W && t.H == drawFrom.H; var c = Geo.ToPhoto(t, n.Cx, n.Cy);
+            if (untouched && c.X > 0 && c.Y > 0 && c.X < 1 && c.Y < 1) { g.Scan.Boxes.Remove(n); t.Cx = n.Cx; t.Cy = n.Cy; t.W = n.W; t.H = n.H; t.Angle = 0; BoxChanged(g.Scan, t); }
+            else
+            {
+                n.Place = t.Place; n.Year = t.Year; n.Faces = t.Faces.Where(f => f.Known && Geo.Shows(n, f)).Select(f => f.Copy()).ToList(); BoxChanged(g.Scan, n);
+            }
+            status.Text = "This scan now has " + g.Scan.Boxes.Count + " photos. Draw another box, or click Done drawing.";
         }
         void ShowTags()
         {

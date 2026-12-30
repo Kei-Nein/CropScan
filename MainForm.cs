@@ -7,7 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace VibeCropper
+namespace VibeScanner
 {
     public class ScanItem
     {
@@ -26,11 +26,11 @@ namespace VibeCropper
         string inDir, outDir; ScanItem cur; int pending, total; volatile bool closing, stopSave; bool saving, quiet, saveAllNext, closeNext, loading, changed;
 
         TabControl tabs; ListView list; ScanCanvas canvas; PhotoGrid strip; TrackBar split, trim, tilt; Label splitL, trimL, tiltL, status; ProgressBar bar;
-        CheckBox autoSave, drawBoxes; Button saveBtn; readonly System.Windows.Forms.Timer slide = new System.Windows.Forms.Timer { Interval = 250 }, auto = new System.Windows.Forms.Timer { Interval = 2000 };
+        CheckBox autoSave, drawBoxes, trimWhite; Button saveBtn; readonly System.Windows.Forms.Timer slide = new System.Windows.Forms.Timer { Interval = 250 }, auto = new System.Windows.Forms.Timer { Interval = 2000 };
 
         public MainForm(string startDir)
         {
-            Text = "VibeCropper"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); BackColor = Ui.Back; ForeColor = Ui.Text; Font = new Font("Segoe UI", 9f); KeyPreview = true;
+            Text = "VibeScanner"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); BackColor = Ui.Back; ForeColor = Ui.Text; Font = new Font("Segoe UI", 9f); KeyPreview = true;
             ClientSize = new Size(Ui.S(1360), Ui.S(840)); MinimumSize = new Size(Ui.S(1000), Ui.S(640)); StartPosition = FormStartPosition.CenterScreen;
             Build();
             slide.Tick += (s, e) => { slide.Stop(); if (cur != null && !cur.Edited) Queue(cur, true); };
@@ -38,7 +38,7 @@ namespace VibeCropper
             int workers = Math.Max(1, Math.Min(6, Environment.ProcessorCount / 2));
             for (int i = 0; i < workers; i++) new Thread(Work) { IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start();
             StartFaces(); dupTimer.Tick += (s, e) => DupTick(); dupTimer.Start();
-            Shown += (s, e) => { if (startDir != null && Directory.Exists(startDir)) OpenFolder(startDir); };
+            Shown += (s, e) => { var d = startDir ?? LastFolder(); if (d != null && Directory.Exists(d)) OpenFolder(d); };
             FormClosing += (s, e) =>
             {
                 StoreFields(); if (!saving) AutoSave(true);
@@ -60,12 +60,12 @@ namespace VibeCropper
 
         void Build()
         {
-            var top = Flow(Btn("Open scans folder...", (s, e) => PickIn()), Btn("Save photos to...", (s, e) => PickOut()), saveBtn = Btn("Save all photos", (s, e) => SaveAll(), true), Btn("Undo  (Ctrl+Z)", (s, e) => Undo()), autoSave = new CheckBox { Text = "Save my changes automatically", Checked = true, AutoSize = true, Margin = new Padding(Ui.S(8), Ui.S(8), 0, 0) });
+            var top = Flow(Btn("Open scans folder...", (s, e) => PickIn()), Btn("Scan...", (s, e) => { tabs.SelectedTab = scanPage; }), Btn("Save photos to...", (s, e) => PickOut()), saveBtn = Btn("Save all photos", (s, e) => SaveAll(), true), Btn("Undo  (Ctrl+Z)", (s, e) => Undo()), autoSave = new CheckBox { Text = "Save my changes automatically", Checked = true, AutoSize = true, Margin = new Padding(Ui.S(8), Ui.S(8), 0, 0) });
             bar = new ProgressBar { Width = Ui.S(200), Height = Ui.S(20), Margin = new Padding(Ui.S(14), Ui.S(9), Ui.S(4), 0), Visible = false }; status = Lbl("Open the folder with your scans to begin."); status.Margin = new Padding(Ui.S(8), Ui.S(10), 0, 0);
             top.Controls.Add(bar); top.Controls.Add(status);
 
             tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(Ui.S(16), Ui.S(5)) };
-            var p1 = new TabPage("1. Scans (automatic)") { BackColor = Ui.Back }; tabs.TabPages.Add(p1); tabs.TabPages.Add(BuildTags()); tabs.TabPages.Add(BuildDupes());
+            var p1 = new TabPage("1. Scans (automatic)") { BackColor = Ui.Back }; tabs.TabPages.Add(p1); tabs.TabPages.Add(BuildTags()); tabs.TabPages.Add(BuildDupes()); tabs.TabPages.Add(BuildScan());
 
             list = new ListView { Dock = DockStyle.Left, Width = Ui.S(230), View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false, BackColor = Ui.Panel, ForeColor = Ui.Text, BorderStyle = BorderStyle.None, HeaderStyle = ColumnHeaderStyle.Nonclickable };
             list.Columns.Add("Scan", Ui.S(140)); list.Columns.Add("Photos", Ui.S(66));
@@ -78,16 +78,16 @@ namespace VibeCropper
             canvas.SelectionChanged += () => { var it = strip.Items.FirstOrDefault(i => i.Box == canvas.Selected); strip.Current = it; strip.Invalidate(); };
             canvas.BeforeEdit += () => PushUndo(cur); canvas.EditFinished += () => BoxChanged(cur, canvas.Selected);
 
-            split = Slider(0, 100, 50, 10); trim = Slider(0, 100, 50, 10); splitL = Lbl(""); trimL = Lbl("");
+            split = Slider(0, 100, 50, 10); trim = Slider(0, 100, 50, 10); splitL = Lbl(""); trimL = Lbl(""); trimWhite = new CheckBox { Text = "Trim white borders and corner holders", Checked = true, AutoSize = true, Margin = new Padding(Ui.S(6)) };
             EventHandler sl = (s, e) =>
             {
                 SliderText();
                 if (cur != null && cur.Edited) { status.Text = "You fixed this scan by hand, so the sliders leave it alone. Use \"Detect this scan again\" to start it over."; return; }
                 slide.Stop(); slide.Start();
             };
-            split.ValueChanged += sl; trim.ValueChanged += sl; SliderText();
+            split.ValueChanged += sl; trim.ValueChanged += sl; trimWhite.CheckedChanged += sl; SliderText();
             var side = new Panel { Dock = DockStyle.Right, Width = Ui.S(336), Padding = new Padding(Ui.S(4)) };
-            var set = Flow(splitL, split, trimL, trim, Btn("Detect this scan again", (s, e) => Redetect()), Btn("Use for all scans", (s, e) => ApplyAll()), Btn("Reset", (s, e) => { split.Value = 50; trim.Value = 50; }));
+            var set = Flow(splitL, split, trimL, trim, trimWhite, Btn("Trim borders on all photos", (s, e) => TidyAll()), Btn("Detect this scan again", (s, e) => Redetect()), Btn("Use for all scans", (s, e) => ApplyAll()), Btn("Reset", (s, e) => { split.Value = 50; trim.Value = 50; }));
             strip = new PhotoGrid { Dock = DockStyle.Fill, Cell = 152, Empty = "Cropped photos appear here." };
             strip.CurrentChanged += () => { canvas.Selected = strip.Current == null ? null : strip.Current.Box; canvas.Invalidate(); };
             strip.Opened += () => OpenInReview(strip.Current); strip.RotateClicked += () => Turn(1); strip.DeleteClicked += Remove;
@@ -137,16 +137,47 @@ namespace VibeCropper
             lock (jobs) jobs.Clear(); pending = 0; total = 0; undo.Clear(); linked.Clear(); dupPairs.Clear(); compared.Clear(); dupAt = 0; cur = null; canvas.Image = null;
             inDir = dir; var parent = Directory.GetParent(dir); outDir = Path.Combine(parent == null ? dir : parent.FullName, "Cropped photos");
             scans.Clear(); foreach (var f in files) scans.Add(new ScanItem { Path = f });
-            LoadProgress();
+            LoadProgress(); try { if (LastFile != null) File.WriteAllText(LastFile, Path.GetFullPath(dir)); } catch (Exception) { }
             list.BeginUpdate(); list.Items.Clear(); foreach (var s in scans) list.Items.Add(new ListViewItem(new[] { s.Name, "" })); list.EndUpdate();
             foreach (var s in scans) { Row(s); Queue(s, false); }
             list.Items[0].Selected = true; if (tabs.SelectedIndex == 1) FillTags(); Status();
         }
 
+        public static string DataRoot = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        /// <summary>Where progress and settings are kept. The program used to be called VibeCropper; what it stored is copied over once and left in place.</summary>
+        static string DataDir()
+        {
+            string d = Path.Combine(DataRoot, "VibeScanner"), old = Path.Combine(DataRoot, "VibeCropper"), t = d + ".new"; if (Directory.Exists(d)) return d;
+            if (Directory.Exists(old))
+            {
+                try { if (Directory.Exists(t)) Directory.Delete(t, true); Directory.CreateDirectory(t); foreach (var f in Directory.GetFiles(old, "*.txt")) { string n = Path.Combine(t, Path.GetFileName(f)); File.Copy(f, n); File.SetLastWriteTimeUtc(n, File.GetLastWriteTimeUtc(f)); } Directory.Move(t, d); return d; }
+                catch (IOException) { return old; } catch (UnauthorizedAccessException) { return old; }      // never start with empty progress
+            }
+            Directory.CreateDirectory(d); return d;
+        }
+
+        // The folder that was open last, so the program can start where you left off.
+        public static string LastFile;
+        static string LastFolder()
+        {
+            try
+            {
+                if (LastFile == null) return null; if (File.Exists(LastFile)) return File.ReadAllText(LastFile).Trim();
+                // First start of this version: work it out from the newest progress file, which is named after its scan folder.
+                foreach (var f in new DirectoryInfo(Path.GetDirectoryName(LastFile)).GetFiles("*-????????.txt").OrderByDescending(x => x.LastWriteTime))
+                {
+                    var o = File.ReadLines(f.FullName).Take(2).FirstOrDefault(l => l.StartsWith("OUT\t")); if (o == null) continue; var p = Directory.GetParent(o.Substring(4)); if (p == null) continue;
+                    string d = Path.Combine(p.FullName, f.Name.Substring(0, f.Name.Length - 13)); if (Directory.Exists(d)) return d;
+                }
+            }
+            catch (Exception) { }
+            return null;
+        }
+
         // Progress lives in the user's app data, keyed by scan folder, so nothing is added to the photo folders.
         string ProgressFile()
         {
-            string d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VibeCropper"); Directory.CreateDirectory(d);
+            string d = DataDir();
             uint h = 2166136261; foreach (char c in Path.GetFullPath(inDir).TrimEnd('\\').ToLowerInvariant()) h = unchecked((h ^ c) * 16777619);
             return Path.Combine(d, new DirectoryInfo(inDir).Name.Replace(":", "").Replace("\\", "") + "-" + h.ToString("x8") + ".txt");
         }
@@ -156,7 +187,7 @@ namespace VibeCropper
         static float[] Unpack(string s) { if (s == "") return null; var b = Convert.FromBase64String(s); var p = new float[b.Length / 4]; Buffer.BlockCopy(b, 0, p, 0, b.Length); return p; }
         void SaveProgress()
         {
-            if (inDir == null) return; var I = CultureInfo.InvariantCulture; var l = new List<string> { "VibeCropper 1", "OUT\t" + outDir, "SET\t" + split.Value + "\t" + trim.Value + "\t" + (showFaces.Checked ? "1" : "0") };
+            if (inDir == null) return; var I = CultureInfo.InvariantCulture; var l = new List<string> { "VibeScanner 1", "OUT\t" + outDir, "SET\t" + split.Value + "\t" + trim.Value + "\t" + (showFaces.Checked ? "1" : "0") + "\t" + (trimWhite.Checked ? "1" : "0") };
             foreach (var s in scans.Where(x => x.Done))
             {
                 l.Add("SCAN\t" + Path.GetFileName(s.Path) + "\t" + (s.Edited ? 1 : 0) + "\t" + (s.NeedsSave ? 1 : 0));
@@ -180,7 +211,7 @@ namespace VibeCropper
                 {
                     var p = line.Split('\t');
                     if (p[0] == "OUT") outDir = p[1];
-                    else if (p[0] == "SET") { if (p.Length > 3) showFaces.Checked = p[3] == "1"; split.Value = int.Parse(p[1]); trim.Value = int.Parse(p[2]); }
+                    else if (p[0] == "SET") { if (p.Length > 3) showFaces.Checked = p[3] == "1"; if (p.Length > 4) trimWhite.Checked = p[4] == "1"; split.Value = int.Parse(p[1]); trim.Value = int.Parse(p[2]); }
                     else if (p[0] == "SCAN") { if (map.TryGetValue(p[1], out s)) { s.Done = true; s.Edited = p[2] == "1"; s.NeedsSave = p[3] == "1"; } }
                     else if (p[0] == "BOX" && s != null)
                     {
@@ -218,7 +249,7 @@ namespace VibeCropper
         /// <summary>Detects photos in a scan, or only rebuilds thumbnails if it is already done.</summary>
         void Queue(ScanItem s, bool now)
         {
-            int ver = ++s.Version, sp = split.Value, tr = trim.Value; bool redo = !s.Done || now; var keep = s.Boxes.Select(ScanCanvas.Copy).ToList();
+            int ver = ++s.Version, sp = split.Value, tr = trim.Value; bool tidy = trimWhite.Checked, redo = !s.Done || now; var keep = s.Boxes.Select(ScanCanvas.Copy).ToList();
             pending++; total++; bar.Visible = true;
             Action<Uprighter> job = up =>
             {
@@ -226,10 +257,14 @@ namespace VibeCropper
                 try
                 {
                     var im = WorkImage.Load(s.Path, 150); r = redo ? Detector.Find(im, sp, tr) : keep;
-                    using (var b = im.ToBitmap()) foreach (var x in r)
+                    using (var b = im.ToBitmap())
                     {
+                      if (redo && tidy) r = Borders.Tidy(im, b, r).Select(t => t.New ?? t.Old).ToList();
+                      foreach (var x in r)
+                      {
                         if (redo) { if (up != null) up.Apply(b, im.Scale, x); else x.NeedsCheck = true; }
                         x.Thumb = Cropper.Render(b, im.Scale, x, 280, true);
+                      }
                     }
                 }
                 catch (Exception ex) { err = ex.Message; }
@@ -308,23 +343,29 @@ namespace VibeCropper
         void Undo()
         {
             if (undo.Count == 0) return; var u = undo.Pop(); if (!scans.Contains(u.Item1)) return;
-            bool crop = cropping; int at = tabs.SelectedIndex == 1 && tagWall.Current != null && tagWall.Current.Scan == u.Item1 ? u.Item1.Boxes.IndexOf(tagWall.Current.Box) : -1;
+            bool crop = cropping, draw = tagCrop.DrawMode; var from = drawFrom; int at = tabs.SelectedIndex == 1 && tagWall.Current != null && tagWall.Current.Scan == u.Item1 ? u.Item1.Boxes.IndexOf(tagWall.Current.Box) : -1;
+            if (linked.Contains(u) && undo.Count > 0 && linked.Contains(undo.Peek()))
+            {
+                // A step over many scans: put them all back, then refresh the screen once.
+                bulk = true; while (true) { bool grew = u.Item2.Count > u.Item1.Boxes.Count; u.Item1.Boxes = u.Item2; u.Item1.Edited = u.Item3 || grew; Touch(u.Item1); if (!linked.Remove(u) || undo.Count == 0) break; u = undo.Pop(); } bulk = false;
+                Refresh1(); status.Text = "Undone."; return;
+            }
             // Bringing back a deleted photo: go to it.
             var had = u.Item1.Boxes; int back = u.Item2.Count > had.Count ? u.Item2.FindIndex(b => !had.Any(c => c.Cx == b.Cx && c.Cy == b.Cy && c.W == b.W && c.H == b.H)) : -1;
-            if (back >= 0 && tabs.SelectedIndex == 1) at = back;
+            if (back >= 0 && tabs.SelectedIndex == 1 && !draw) at = back;
             u.Item1.Boxes = u.Item2; u.Item1.Edited = u.Item3 || back >= 0; Touch(u.Item1);
             foreach (var b in u.Item2) if (b.Thumb == null) { Queue(u.Item1, false); break; }
             if (at >= 0 && at < u.Item2.Count)
             {
                 int i = tagWall.Items.FindIndex(x => x.Box == u.Item2[at]); if (i < 0) { people.SelectedIndex = 0; i = tagWall.Items.FindIndex(x => x.Box == u.Item2[at]); }
-                if (i >= 0) { tagWall.Go(i); if (crop) CropMode(true); }
+                if (i >= 0) { tagWall.Go(i); if (crop) CropMode(true); if (crop && draw) { TagRedraw(true); drawFrom = from; } }
             }
             if (back >= 0) dupGo = u.Item2[back]; UpdateDupes();
             if (linked.Remove(u)) Undo();      // steps that were done together are undone together
         }
         void Touch(ScanItem s)
         {
-            s.Version++; s.EditAt = DateTime.UtcNow; s.NeedsSave = true; changed = true; Row(s); if (s == cur) ShowBoxes(); if (tabs.SelectedIndex == 1) { tagBox = null; FillTags(); } QueueFaces(s); UpdateDupes(); Status();
+            s.Version++; s.EditAt = DateTime.UtcNow; s.NeedsSave = true; changed = true; Row(s); if (bulk) { if (s.Boxes.Any(b => !b.FacesDone)) QueueFaces(s); return; } if (s == cur) ShowBoxes(); if (tabs.SelectedIndex == 1) { tagBox = null; FillTags(); } QueueFaces(s); UpdateDupes(); Status();
         }
         void BoxChanged(ScanItem s, PhotoBox b)
         {
@@ -332,7 +373,7 @@ namespace VibeCropper
             var c = tabs.SelectedIndex == 1 ? tagCrop : canvas; if (c.Image != null) b.Thumb = Cropper.Render(c.Image, c.ImgScale, b, 280, true);
             Touch(s);
         }
-        GridEntry Active() { return tabs.SelectedIndex == 2 ? null : tabs.SelectedIndex == 1 ? tagWall.Current : strip.Current; }
+        GridEntry Active() { return tabs.SelectedIndex >= 2 ? null : tabs.SelectedIndex == 1 ? tagWall.Current : strip.Current; }
         void Turn(int q)
         {
             var g = Active(); if (g == null) { status.Text = "Click a photo first."; return; }
@@ -356,6 +397,54 @@ namespace VibeCropper
             if (cur == null) return;
             if (cur.Edited && MessageBox.Show(this, "This replaces the changes you made by hand on this scan. Continue?", Text, MessageBoxButtons.YesNo) == DialogResult.No) return;
             PushUndo(cur); Queue(cur, true);
+        }
+        bool bulk, tidying;
+        void Refresh1() { if (cur != null) ShowBoxes(); if (tabs.SelectedIndex == 1) { tagBox = null; FillTags(); } UpdateDupes(); Status(); }
+        /// <summary>Trims borders and corner holders off every photo that is already cropped, as one step that Undo takes back.</summary>
+        void TidyAll()
+        {
+            if (scans.Count == 0 || tidying) return; if (pending > 0) { status.Text = "Wait until all scans are processed, then try again."; return; }
+            if (MessageBox.Show(this, "Trim white borders and corner holders off all " + scans.Sum(s => s.Boxes.Count) + " photos?\n\nThis includes photos you cropped by hand. Names, places and notes stay. Undo takes it all back until you close the program or open another folder.", Text, MessageBoxButtons.YesNo) == DialogResult.No) return;
+            StoreFields(); CropMode(false); tidying = true; var dir = inDir; var all = scans.Where(s => s.Done && s.Boxes.Count > 0).ToList(); int left = all.Count; var res = new List<Tuple<ScanItem, int, List<Borders.Result>>>(); if (left == 0) { tidying = false; return; }
+            foreach (var s0 in all)
+            {
+                var s = s0; int ver = s.Version; var live = s.Boxes.ToList(); var snap = live.Select(ScanCanvas.Copy).ToList(); pending++; total++; bar.Visible = true;
+                Action<Uprighter> job = up =>
+                {
+                    List<Borders.Result> r = null;
+                    try
+                    {
+                        var im = WorkImage.Load(s.Path, 150); using (var b = im.ToBitmap())
+                        {
+                            r = Borders.Tidy(im, b, snap); foreach (var x in r) if (x.New != null) x.New.Thumb = Cropper.Render(b, im.Scale, x.New, 280, true);
+                            foreach (var x in r) if (x.Old != null) x.Old = live[snap.IndexOf(x.Old)];
+                        }
+                    }
+                    catch (Exception) { r = null; }
+                    Ui1(() =>
+                    {
+                        if (inDir != dir || !scans.Contains(s)) { tidying = false; return; }
+                        pending--; if (pending <= 0) { pending = 0; total = 0; bar.Visible = false; } if (r != null && r.Any(x => x.New != null)) res.Add(Tuple.Create(s, ver, r)); Status();
+                        if (--left == 0) { tidying = false; TidyDone(res); }
+                    });
+                };
+                lock (jobs) jobs.AddLast(job);
+            }
+            Status();
+        }
+        void TidyDone(List<Tuple<ScanItem, int, List<Borders.Result>>> res)
+        {
+            StoreFields(); int cut = 0, more = 0; var l = res.Where(x => x.Item1.Version == x.Item2).OrderBy(x => scans.IndexOf(x.Item1)).ToList(); int skipped = res.Count - l.Count; PushTogether(l.Select(x => x.Item1)); bulk = true;
+            foreach (var x in l)
+            {
+                foreach (var r in x.Item3) if (r.New != null)
+                {
+                    if (r.Old == null) { r.New.FacesDone = false; x.Item1.Boxes.Add(r.New); more++; continue; }
+                    var b = r.Old; b.Cx = r.New.Cx; b.Cy = r.New.Cy; b.W = r.New.W; b.H = r.New.H; b.Angle = r.New.Angle; b.Thumb = r.New.Thumb; b.NeedsCheck = r.New.NeedsCheck; cut++;
+                }
+                Touch(x.Item1);
+            }
+            bulk = false; CropMode(false); Refresh1(); status.Text = "Trimmed " + cut + " photos" + (more > 0 ? " and found " + more + " more on album pages" : "") + (skipped > 0 ? "; skipped " + skipped + " scans you changed meanwhile" : "") + ". Undo takes it back.";
         }
         void ApplyAll()
         {
@@ -443,7 +532,7 @@ namespace VibeCropper
             if (tabs.SelectedIndex == 1 && k == (Keys.Control | Keys.Z) && !(ActiveControl is TextBoxBase) && !(ActiveControl is ComboBox)) { Undo(); return true; }
             if (tabs.SelectedIndex == 1 && k == Keys.Escape && cropping) { if (tagCrop.DrawMode) TagRedraw(false); else CropMode(false); return true; }
             if (tabs.SelectedIndex == 1 && k == Keys.Delete && ActiveControl == tagWall) { Remove(); return true; }
-            if (tabs.SelectedIndex == 1) return base.ProcessCmdKey(ref m, k);      // letters belong to the text boxes here
+            if (tabs.SelectedIndex == 1 || tabs.SelectedTab == scanPage) return base.ProcessCmdKey(ref m, k);      // letters belong to the text boxes here
             if (k == (Keys.Control | Keys.Z)) { Undo(); return true; }
             if (!(ActiveControl is TrackBar) || k == Keys.Space)
             {
@@ -461,8 +550,8 @@ namespace VibeCropper
         {
             SetProcessDPIAware(); Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) Ui.K = g.DpiX / 96f;
-            Application.ThreadException += (s, e) => MessageBox.Show("Something went wrong, but your scans are untouched.\n\n" + e.Exception.Message, "VibeCropper");
-            Application.Run(new MainForm(a.Length > 0 ? a[0] : null));
+            Application.ThreadException += (s, e) => MessageBox.Show("Something went wrong, but your scans are untouched.\n\n" + e.Exception.Message, "VibeScanner");
+            LastFile = Path.Combine(DataDir(), "last-folder.txt"); Application.Run(new MainForm(a.Length > 0 ? a[0] : null));
         }
     }
 }

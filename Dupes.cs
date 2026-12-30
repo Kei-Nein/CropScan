@@ -6,7 +6,7 @@ using System.Drawing.Imaging;
 using System.Linq;
 using System.Runtime.InteropServices;
 
-namespace VibeCropper
+namespace VibeScanner
 {
     /// <summary>A small fingerprint of a photo, used to spot the same print scanned twice, whichever way up.</summary>
     public class Sig

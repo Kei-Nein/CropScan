@@ -12,7 +12,7 @@ using Windows.Media.FaceAnalysis;
 using WM = System.Windows.Media;
 using WI = System.Windows.Media.Imaging;
 
-namespace VibeCropper
+namespace VibeScanner
 {
     /// <summary>One photo on a scan. Position and size are in full-resolution scan pixels.</summary>
     public class PhotoBox
@@ -270,7 +270,7 @@ namespace VibeCropper
             for (int i = 0; i < m.Length; i++) if (!seen[i]) m[i] = true;
         }
 
-        static List<List<int>> Components(bool[] m, int w, int h, int minArea)
+        internal static List<List<int>> Components(bool[] m, int w, int h, int minArea)
         {
             var seen = new bool[m.Length]; var res = new List<List<int>>(); var st = new Stack<int>();
             for (int s = 0; s < m.Length; s++)
@@ -290,7 +290,7 @@ namespace VibeCropper
             return res;
         }
 
-        static List<PointF> Hull(List<int> comp, int w)
+        internal static List<PointF> Hull(List<int> comp, int w)
         {
             var lo = new Dictionary<int, int>(); var hi = new Dictionary<int, int>();
             foreach (int i in comp)
@@ -319,7 +319,7 @@ namespace VibeCropper
         static double Cross(PointF o, PointF a, PointF b) { return (double)(a.X - o.X) * (b.Y - o.Y) - (double)(a.Y - o.Y) * (b.X - o.X); }
 
         // Smallest rectangle around the hull; angle kept within +-45 degrees.
-        static PhotoBox MinRect(List<PointF> hull)
+        internal static PhotoBox MinRect(List<PointF> hull)
         {
             PhotoBox best = null; double area = double.MaxValue;
             for (int i = 0; i < hull.Count; i++)

@@ -9,7 +9,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Windows.AI.MachineLearning;
 
-namespace VibeCropper
+namespace VibeScanner
 {
     /// <summary>A face on a scan. Position is in full-resolution scan pixels, so it survives cropping and rotating.</summary>
     public class Face

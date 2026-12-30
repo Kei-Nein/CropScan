@@ -5,7 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace VibeCropper
+namespace VibeScanner
 {
     static class Ui
     {
@@ -24,7 +24,7 @@ namespace VibeCropper
         public event Action SelectionChanged, BeforeEdit, Edited, EditFinished;
         public string Message = "";
         public int ViewTurns;                     // quarter turns the scan is shown at, so a sideways photo can be cropped upright
-        public bool DrawMode, ReplaceOnDraw;     // every drag draws a box; ReplaceOnDraw redraws the selected photo's box
+        public double Zoom { get { return z; } } public bool DrawMode, ReplaceOnDraw;     // every drag draws a box; ReplaceOnDraw redraws the selected photo's box
         double z = 1, ox, oy; int drag = -1; PointF start; PhotoBox orig; bool changed;
         new const int Move = 8; const int Tilt = 9, Draw = 10;
 
