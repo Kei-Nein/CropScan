@@ -192,7 +192,7 @@ namespace VibeCropper
     {
         public List<GridEntry> Items = new List<GridEntry>();
         public int Cell = 150; public GridEntry Current; public string Empty = "";
-        public event Action CurrentChanged, Opened, RotateClicked;
+        public event Action CurrentChanged, Opened, RotateClicked, DeleteClicked;
         public PhotoGrid()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
@@ -229,20 +229,26 @@ namespace VibeCropper
                 using (var br = new SolidBrush(Color.FromArgb(225, Ui.Accent))) g.FillEllipse(br, rb);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 using (var pen = new Pen(Color.White, Ui.S(2)) { CustomEndCap = new AdjustableArrowCap(3, 3) }) { var q = rb; q.Inflate(-Ui.S(7), -Ui.S(7)); g.DrawArc(pen, q, 150, 290); }
+                var db = DeleteButton(i, top); using (var br = new SolidBrush(Color.FromArgb(225, 190, 60, 60))) g.FillEllipse(br, db);
+                using (var pen = new Pen(Color.White, Ui.S(2))) { var q = db; q.Inflate(-Ui.S(9), -Ui.S(9)); g.DrawLine(pen, q.Left, q.Top, q.Right, q.Bottom); g.DrawLine(pen, q.Left, q.Bottom, q.Right, q.Top); }
                 if (it.Box.NeedsCheck) using (var br = new SolidBrush(Ui.Warn)) g.FillEllipse(br, r.Right - Ui.S(16), r.Y + Ui.S(4), Ui.S(12), Ui.S(12));
                 TextRenderer.DrawText(g, it.Caption, Font, new Rectangle(r.X + 2, r.Bottom - Ui.S(20), r.Width - 4, Ui.S(18)), Ui.Dim, TextFormatFlags.HorizontalCenter | TextFormatFlags.EndEllipsis);
             }
         }
         Rectangle RotateButton(int i, int top) { int d = Ui.S(28); return new Rectangle(i % Cols * Cw + Ui.S(7), (i / Cols + 1) * Ch - top - Ui.S(25) - d, d, d); }
+        Rectangle DeleteButton(int i, int top) { var r = RotateButton(i, top); r.X = (i % Cols + 1) * Cw - Ui.S(7) - r.Width; return r; }
         int At(MouseEventArgs e) { int i = (e.Y - AutoScrollPosition.Y) / Ch * Cols + e.X / Cw; return e.X / Cw < Cols && i >= 0 && i < Items.Count ? i : -1; }
         protected override void OnMouseDown(MouseEventArgs e)
         {
             Focus(); int i = At(e); if (i < 0 || e.Button != MouseButtons.Left) return;
             bool turn = RotateButton(i, -AutoScrollPosition.Y).Contains(e.Location);
-            if (!turn || Current != Items[i]) Go(i);
+            bool del = DeleteButton(i, -AutoScrollPosition.Y).Contains(e.Location);
+            if (del && e.Clicks > 1) return;      // a double-click must not also delete the photo that slides into place
+            if ((!turn && !del) || Current != Items[i]) Go(i);
+            if (del) { if (DeleteClicked != null) DeleteClicked(); return; }
             if (turn && RotateClicked != null) RotateClicked();
         }
-        protected override void OnMouseDoubleClick(MouseEventArgs e) { int i = At(e); if (i >= 0 && !RotateButton(i, -AutoScrollPosition.Y).Contains(e.Location) && Opened != null) Opened(); }
+        protected override void OnMouseDoubleClick(MouseEventArgs e) { int i = At(e); if (i >= 0 && !RotateButton(i, -AutoScrollPosition.Y).Contains(e.Location) && !DeleteButton(i, -AutoScrollPosition.Y).Contains(e.Location) && Opened != null) Opened(); }
         public void Go(int i)
         {
             if (Items.Count == 0) return; i = Math.Max(0, Math.Min(Items.Count - 1, i)); Current = Items[i];

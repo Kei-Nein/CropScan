@@ -46,16 +46,16 @@ namespace VibeCropper
     public partial class MainForm
     {
         ListBox people; PhotoGrid tagWall; FaceView faceView; ComboBox faceName; TextBox tPeople, tPlace, tYear, tNotes; Label faceInfo; Button yes, no; bool filling; PhotoBox tagBox;
-        readonly LinkedList<ScanItem> faceQ = new LinkedList<ScanItem>(); int facesLeft; bool faceOk = true, cropping; ScanItem shown3, shown4; ScanCanvas tagCrop; CheckBox showFaces; Button cropBtn, cropNew; Control faceRow; Label cropHint;
-        const string AllPhotos = "All photos", Unnamed = "Faces without a name", Ask = "Is this them? (please confirm)", NoTags = "Photos with no tags yet";
+        readonly LinkedList<ScanItem> faceQ = new LinkedList<ScanItem>(); int facesLeft; bool faceOk = true, cropping; ScanItem shown3, shown4; ScanCanvas tagCrop; CheckBox showFaces; Button cropBtn, cropNew; Control faceRow; Label cropHint; Control tiltRow;
+        const string AllPhotos = "All photos", Check = "Worth checking (orange dot)", Unnamed = "Faces without a name", Ask = "Is this them? (please confirm)", NoTags = "Photos with no tags yet";
 
         TabPage BuildTags()
         {
-            var p = new TabPage("3. People, places, dates") { BackColor = Ui.Back };
+            var p = new TabPage("2. Review and tag photos") { BackColor = Ui.Back };
             people = new ListBox { Dock = DockStyle.Left, Width = Ui.S(230), BackColor = Ui.Panel, ForeColor = Ui.Text, BorderStyle = BorderStyle.None, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = Ui.S(24) };
             people.DrawItem += (s, e) => { if (e.Index < 0) return; e.DrawBackground(); TextRenderer.DrawText(e.Graphics, people.Items[e.Index].ToString(), people.Font, e.Bounds, (e.State & DrawItemState.Selected) != 0 ? Color.White : Ui.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis); };
             people.SelectedIndexChanged += (s, e) => { if (!filling) { FillTagWall(); if (tagWall.Items.Count > 0 && tagWall.Current == null) tagWall.Go(0); } };
-            tagWall = new PhotoGrid { Dock = DockStyle.Fill, Cell = 130, Empty = "No photos here." }; tagWall.CurrentChanged += ShowTags; tagWall.RotateClicked += () => Turn(1);
+            tagWall = new PhotoGrid { Dock = DockStyle.Fill, Cell = 130, Empty = "No photos here." }; tagWall.CurrentChanged += ShowTags; tagWall.RotateClicked += () => Turn(1); tagWall.DeleteClicked += () => { StoreFields(); Remove(); };
 
             var right = new Panel { Dock = DockStyle.Right, Width = Ui.S(620) };
             faceView = new FaceView { Dock = DockStyle.Fill }; faceView.FacePicked += () => { FaceRow(); faceName.Focus(); };
@@ -71,7 +71,17 @@ namespace VibeCropper
 
             // cropping without leaving this tab
             tagCrop = new ScanCanvas { Dock = DockStyle.Fill, ReplaceOnDraw = true, Focused1 = true, Visible = false };
-            tagCrop.BeforeEdit += () => PushUndo(tagWall.Current.Scan); tagCrop.EditFinished += () => { TagRedraw(false); BoxChanged(tagWall.Current.Scan, tagCrop.Selected); tagCrop.FitView(); };
+            tagCrop.BeforeEdit += () => PushUndo(tagWall.Current.Scan); tagCrop.EditFinished += () => { TagRedraw(false); BoxChanged(tagWall.Current.Scan, tagCrop.Selected); tagCrop.FitView(); SyncTilt(); };
+            tilt = Slider(-150, 150, 0, 50); tilt.Width = Ui.S(300); tiltL = Lbl("Straighten 0.0°"); tiltL.AutoSize = false; tiltL.Width = Ui.S(110); bool tilting = false;
+            tilt.MouseDown += (s, e) => { if (tagWall.Current != null) { PushUndo(tagWall.Current.Scan); tilting = true; } };
+            tilt.ValueChanged += (s, e) =>
+            {
+                tiltL.Text = "Straighten " + (tilt.Value / 10.0).ToString("0.0") + "°"; if (loading || !cropping || tagWall.Current == null) return;
+                if (!tilting) PushUndo(tagWall.Current.Scan);
+                tagWall.Current.Box.Angle = -tilt.Value / 10.0; tagCrop.Invalidate(); if (!tilting) BoxChanged(tagWall.Current.Scan, tagWall.Current.Box);
+            };
+            tilt.MouseUp += (s, e) => { if (tilting && tagWall.Current != null) BoxChanged(tagWall.Current.Scan, tagWall.Current.Box); tilting = false; };
+            tiltRow = Flow(tiltL, tilt); tiltRow.Dock = DockStyle.Bottom; tiltRow.Visible = false;
             showFaces = new CheckBox { Text = "Show squares around faces", Checked = true, AutoSize = true, ForeColor = Ui.Text, Margin = new Padding(Ui.S(6), Ui.S(9), Ui.S(12), 0) };
             showFaces.CheckedChanged += (s, e) => { faceView.Squares = showFaces.Checked; faceRow.Visible = showFaces.Checked && !cropping; faceView.Invalidate(); changed = true; };
             cropBtn = Btn("Edit crop", (s, e) => CropMode(!cropping)); cropNew = Btn("Draw a new box", (s, e) => TagRedraw(!tagCrop.DrawMode)); cropNew.Visible = false;
@@ -81,8 +91,8 @@ namespace VibeCropper
             tPeople = Box("Other people in the photo, separated by commas"); tPlace = Box("Place"); tYear = Box("Year, or a full date such as 1987-06-14"); tNotes = Box("Notes");
             var grid = new TableLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, ColumnCount = 2, Padding = new Padding(Ui.S(6)) }; grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             int r = 0; foreach (var kv in new[] { Tuple.Create("Other people", tPeople), Tuple.Create("Place", tPlace), Tuple.Create("Year or date", tYear), Tuple.Create("Notes", tNotes) }) { grid.Controls.Add(Lbl(kv.Item1), 0, r); grid.Controls.Add(kv.Item2, 1, r++); }
-            var act = Flow(Btn("< Previous", (s, e) => { StoreFields(); tagWall.Step(-1); }), Btn("Next >", (s, e) => { StoreFields(); tagWall.Step(1); }, true), Btn("Copy place and year to this whole scan", (s, e) => CopyToScan()), Btn("Rotate 90°", (s, e) => Turn(1))); act.Dock = DockStyle.Bottom;
-            right.Controls.Add(faceView); right.Controls.Add(tagCrop); right.Controls.Add(top); right.Controls.Add(cropHint); right.Controls.Add(face); right.Controls.Add(grid); right.Controls.Add(act);
+            var act = Flow(Btn("< Previous", (s, e) => { StoreFields(); tagWall.Step(-1); }), Btn("Next >", (s, e) => { StoreFields(); tagWall.Step(1); }), Btn("Looks good, next", (s, e) => Ok(), true), Btn("Rotate 90°", (s, e) => Turn(1)), Btn("Delete photo", (s, e) => { StoreFields(); Remove(); }), Btn("Copy place/year to whole scan", (s, e) => CopyToScan())); act.Dock = DockStyle.Bottom;
+            right.Controls.Add(faceView); right.Controls.Add(tagCrop); right.Controls.Add(top); right.Controls.Add(cropHint); right.Controls.Add(tiltRow); right.Controls.Add(face); right.Controls.Add(grid); right.Controls.Add(act);
             p.Controls.Add(tagWall); p.Controls.Add(right); p.Controls.Add(people); FaceRow(); return p;
         }
         TextBox Box(string tip)
@@ -129,7 +139,7 @@ namespace VibeCropper
         int Rematch()
         {
             var ch = Matcher.Run(scans.SelectMany(s => s.Boxes)); if (ch.Count > 0) { foreach (var s in scans) if (s.Boxes.Any(ch.Contains)) { s.NeedsSave = true; if (saving) s.Version++; s.EditAt = DateTime.UtcNow; } changed = true; }
-            if (tabs.SelectedIndex == 2) FillTags(); return ch.Count;
+            if (tabs.SelectedIndex == 1) FillTags(); return ch.Count;
         }
 
         // ---------- showing ----------
@@ -137,7 +147,7 @@ namespace VibeCropper
         void FillTags()
         {
             string f = Filter(); var boxes = scans.SelectMany(s => s.Boxes).ToList(); var names = boxes.SelectMany(b => Tags.People(b)).GroupBy(n => n, StringComparer.CurrentCultureIgnoreCase).OrderBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase).ToList();
-            var l = new List<string> { AllPhotos + "  (" + boxes.Count + ")", Unnamed + "  (" + boxes.Count(HasUnnamed) + ")", Ask + "  (" + boxes.Count(HasAsk) + ")", NoTags + "  (" + boxes.Count(b => !Tags.Any(b)) + ")" }; l.AddRange(names.Select(g => g.Key + "  (" + g.Count() + ")"));
+            var l = new List<string> { AllPhotos + "  (" + boxes.Count + ")", Check + "  (" + boxes.Count(b => b.NeedsCheck) + ")", Unnamed + "  (" + boxes.Count(HasUnnamed) + ")", Ask + "  (" + boxes.Count(HasAsk) + ")", NoTags + "  (" + boxes.Count(b => !Tags.Any(b)) + ")" }; l.AddRange(names.Select(g => g.Key + "  (" + g.Count() + ")"));
             filling = true; people.BeginUpdate(); int top = people.TopIndex; people.Items.Clear(); people.Items.AddRange(l.ToArray()); int at = l.FindIndex(x => x.StartsWith(f + "  (")); people.SelectedIndex = Math.Max(0, at); if (top >= 0 && top < l.Count) people.TopIndex = top; people.EndUpdate();
             if (!faceName.Focused) { string t = faceName.Text; faceName.Items.Clear(); faceName.Items.AddRange(names.Select(g => (object)g.Key).ToArray()); faceName.Text = t; }
             filling = false; FillTagWall();
@@ -146,16 +156,17 @@ namespace VibeCropper
         static bool HasAsk(PhotoBox b) { return b.Faces.Any(f => string.IsNullOrEmpty(f.Name) && f.Suggest != null && Geo.Shows(b, f)); }
         void FillTagWall()
         {
-            string f = Filter(); int i0 = people.SelectedIndex; Func<PhotoBox, bool> show = b => i0 <= 0 || (i0 == 1 ? HasUnnamed(b) : i0 == 2 ? HasAsk(b) : i0 == 3 ? !Tags.Any(b) : Tags.People(b).Contains(f, StringComparer.CurrentCultureIgnoreCase)) || b == tagBox;
+            string f = Filter(); int i0 = people.SelectedIndex; Func<PhotoBox, bool> show = b => i0 <= 0 || (i0 == 1 ? b.NeedsCheck : i0 == 2 ? HasUnnamed(b) : i0 == 3 ? HasAsk(b) : i0 == 4 ? !Tags.Any(b) : Tags.People(b).Contains(f, StringComparer.CurrentCultureIgnoreCase)) || b == tagBox;
             tagWall.SetItems(scans.SelectMany(s => s.Boxes.Select((b, i) => new GridEntry { Scan = s, Box = b, Caption = Tags.People(b).Length > 0 ? string.Join(", ", Tags.People(b)) : s.Name + " #" + (i + 1) })).Where(g => show(g.Box)).ToList()); ShowTags();
         }
         void CropMode(bool on)
         {
             var g = tagWall.Current; if (on && g == null) { status.Text = "Click a photo first."; return; }
-            if (on || cropping) TagRedraw(false); cropping = on; tagCrop.Visible = cropNew.Visible = cropHint.Visible = on; faceView.Visible = !on; faceRow.Visible = !on && showFaces.Checked; cropBtn.Text = on ? "Done cropping" : "Edit crop"; if (!on) return;
-            tagCrop.Boxes = g.Scan.Boxes; tagCrop.Selected = g.Box; tagCrop.ViewTurns = g.Box.Turns; if (shown4 == g.Scan && tagCrop.Image != null) { tagCrop.FitView(); return; }
+            if (on || cropping) TagRedraw(false); cropping = on; tagCrop.Visible = cropNew.Visible = cropHint.Visible = tiltRow.Visible = on; faceView.Visible = !on; faceRow.Visible = !on && showFaces.Checked; cropBtn.Text = on ? "Done cropping" : "Edit crop"; if (!on) return;
+            tagCrop.Boxes = g.Scan.Boxes; tagCrop.Selected = g.Box; tagCrop.ViewTurns = g.Box.Turns; SyncTilt(); if (shown4 == g.Scan && tagCrop.Image != null) { tagCrop.FitView(); return; }
             shown4 = g.Scan; if (tagCrop.Image != null) tagCrop.Image.Dispose(); tagCrop.Image = null; tagCrop.Message = "Loading..."; tagCrop.Invalidate(); LoadInto(tagCrop, g.Scan, () => { });
         }
+        void SyncTilt() { loading = true; if (tagWall.Current != null) tilt.Value = Math.Max(-150, Math.Min(150, (int)Math.Round(-tagWall.Current.Box.Angle * 10))); tiltL.Text = "Straighten " + (tilt.Value / 10.0).ToString("0.0") + "°"; loading = false; }
         void TagRedraw(bool on)
         {
             if (on && tagCrop.Image == null) return; tagCrop.DrawMode = on; tagCrop.Focused1 = !on; cropNew.Text = on ? "Cancel drawing" : "Draw a new box"; tagCrop.FitView(); if (on) status.Text = "Drag a box around this photo on the scan.";

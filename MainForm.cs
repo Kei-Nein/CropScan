@@ -25,8 +25,8 @@ namespace VibeCropper
         readonly Stack<Tuple<ScanItem, List<PhotoBox>, bool>> undo = new Stack<Tuple<ScanItem, List<PhotoBox>, bool>>();
         string inDir, outDir; ScanItem cur; int pending, total; volatile bool closing, stopSave; bool saving, quiet, saveAllNext, closeNext, loading, changed;
 
-        TabControl tabs; ListView list; ScanCanvas canvas, editor; PhotoGrid strip, wall; TrackBar split, trim, tilt; Label splitL, trimL, tiltL, status, photoInfo; ProgressBar bar;
-        CheckBox onlyCheck, autoSave, drawBoxes; Button redraw; Button saveBtn; PictureBox result; readonly System.Windows.Forms.Timer slide = new System.Windows.Forms.Timer { Interval = 250 }, auto = new System.Windows.Forms.Timer { Interval = 2000 };
+        TabControl tabs; ListView list; ScanCanvas canvas; PhotoGrid strip; TrackBar split, trim, tilt; Label splitL, trimL, tiltL, status; ProgressBar bar;
+        CheckBox autoSave, drawBoxes; Button saveBtn; readonly System.Windows.Forms.Timer slide = new System.Windows.Forms.Timer { Interval = 250 }, auto = new System.Windows.Forms.Timer { Interval = 2000 };
 
         public MainForm(string startDir)
         {
@@ -65,7 +65,7 @@ namespace VibeCropper
             top.Controls.Add(bar); top.Controls.Add(status);
 
             tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(Ui.S(16), Ui.S(5)) };
-            var p1 = new TabPage("1. Scans (automatic)") { BackColor = Ui.Back }; var p2 = new TabPage("2. Review and fix photos") { BackColor = Ui.Back }; tabs.TabPages.Add(p1); tabs.TabPages.Add(p2); tabs.TabPages.Add(BuildTags());
+            var p1 = new TabPage("1. Scans (automatic)") { BackColor = Ui.Back }; tabs.TabPages.Add(p1); tabs.TabPages.Add(BuildTags());
 
             list = new ListView { Dock = DockStyle.Left, Width = Ui.S(230), View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false, BackColor = Ui.Panel, ForeColor = Ui.Text, BorderStyle = BorderStyle.None, HeaderStyle = ColumnHeaderStyle.Nonclickable };
             list.Columns.Add("Scan", Ui.S(140)); list.Columns.Add("Photos", Ui.S(66));
@@ -90,38 +90,14 @@ namespace VibeCropper
             var set = Flow(splitL, split, trimL, trim, Btn("Detect this scan again", (s, e) => Redetect()), Btn("Use for all scans", (s, e) => ApplyAll()), Btn("Reset", (s, e) => { split.Value = 50; trim.Value = 50; }));
             strip = new PhotoGrid { Dock = DockStyle.Fill, Cell = 152, Empty = "Cropped photos appear here." };
             strip.CurrentChanged += () => { canvas.Selected = strip.Current == null ? null : strip.Current.Box; canvas.Invalidate(); };
-            strip.Opened += () => OpenInReview(strip.Current); strip.RotateClicked += () => Turn(1);
-            var rot = Flow(Btn("Rotate 90°", (s, e) => Turn(1), true), Btn("Edit crop", (s, e) => { if (strip.Current == null) { status.Text = "Click a photo first."; return; } OpenInReview(strip.Current); }), Btn("Delete", (s, e) => Remove())); rot.Dock = DockStyle.Bottom;
+            strip.Opened += () => OpenInReview(strip.Current); strip.RotateClicked += () => Turn(1); strip.DeleteClicked += Remove;
+            var rot = Flow(Btn("Rotate 90°", (s, e) => Turn(1), true), Btn("Edit crop", (s, e) => { if (strip.Current == null) { status.Text = "Click a photo first."; return; } OpenInReview(strip.Current); CropMode(true); }), Btn("Delete", (s, e) => Remove())); rot.Dock = DockStyle.Bottom;
             var after = new Label { Dock = DockStyle.Top, Height = Ui.S(24), Text = "  After (double-click a photo to edit it)", ForeColor = Ui.Dim, TextAlign = ContentAlignment.MiddleLeft };
             side.Controls.Add(strip); side.Controls.Add(rot); side.Controls.Add(after); side.Controls.Add(set);
             p1.Controls.Add(canvas); p1.Controls.Add(canvasTools); p1.Controls.Add(hint); p1.Controls.Add(side); p1.Controls.Add(list);
 
-            // review tab
-            wall = new PhotoGrid { Dock = DockStyle.Fill, Empty = "No photos to show yet." }; wall.CurrentChanged += ShowPhoto; wall.Opened += () => editor.Focus(); wall.RotateClicked += () => Turn(1);
-            onlyCheck = new CheckBox { Text = "Only show photos worth checking (orange dot)", AutoSize = true, Margin = new Padding(Ui.S(6), Ui.S(7), 0, 0) }; onlyCheck.CheckedChanged += (s, e) => FillWall();
-            var wallTop = Flow(onlyCheck);
-            var ed = new Panel { Dock = DockStyle.Right, Width = Ui.S(620) };
-            editor = new ScanCanvas { Dock = DockStyle.Fill, ReplaceOnDraw = true, Focused1 = true, Message = "Click a photo on the left to crop or rotate it." };
-            editor.BeforeEdit += () => PushUndo(wall.Current.Scan); editor.Edited += DrawResult; editor.EditFinished += () => { Redraw(false); BoxChanged(wall.Current.Scan, editor.Selected); editor.FitView(); SyncTilt(); };
-            result = new PictureBox { Dock = DockStyle.Bottom, Height = Ui.S(270), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Ui.Panel };
-            tilt = Slider(-150, 150, 0, 50); tilt.Width = Ui.S(260); tiltL = Lbl("Straighten 0.0°"); bool tilting = false;
-            tilt.MouseDown += (s, e) => { if (wall.Current != null) { PushUndo(wall.Current.Scan); tilting = true; } };
-            tilt.ValueChanged += (s, e) =>
-            {
-                tiltL.Text = "Straighten " + (tilt.Value / 10.0).ToString("0.0") + "°"; if (loading || wall.Current == null) return;
-                if (!tilting) PushUndo(wall.Current.Scan);
-                wall.Current.Box.Angle = -tilt.Value / 10.0; editor.Invalidate(); DrawResult(); if (!tilting) BoxChanged(wall.Current.Scan, wall.Current.Box);
-            };
-            tilt.MouseUp += (s, e) => { if (tilting && wall.Current != null) BoxChanged(wall.Current.Scan, wall.Current.Box); tilting = false; };
-            photoInfo = Lbl("");
-            var tools = Flow(Btn("< Previous", (s, e) => wall.Step(-1)), Btn("Next >", (s, e) => wall.Step(1)), redraw = Btn("Edit crop: draw a new box", (s, e) => Redraw(!editor.DrawMode)), Btn("Rotate 90° left  (L)", (s, e) => Turn(3)), Btn("Rotate 90°  (R)", (s, e) => Turn(1)), Btn("Upside down  (U)", (s, e) => Turn(2)), Btn("Delete  (Del)", (s, e) => Remove()), Btn("Looks good, next  (Space)", (s, e) => Ok(), true), tiltL, tilt);
-            tools.Dock = DockStyle.Bottom;
-            var edHint = new Label { Dock = DockStyle.Top, Height = Ui.S(26), ForeColor = Ui.Dim, TextAlign = ContentAlignment.MiddleCenter, Text = "Drag the white squares to crop, drag inside to move, drag the blue dot to tilt" };
-            var resHint = new Label { Dock = DockStyle.Bottom, Height = Ui.S(22), ForeColor = Ui.Dim, TextAlign = ContentAlignment.MiddleCenter, Text = "Finished photo" };
-            ed.Controls.Add(editor); ed.Controls.Add(edHint); ed.Controls.Add(tools); ed.Controls.Add(resHint); ed.Controls.Add(result);
-            p2.Controls.Add(wall); p2.Controls.Add(wallTop); p2.Controls.Add(ed);
-            tabs.Deselecting += (s, e) => { if (tabs.SelectedIndex == 2) { StoreFields(); CropMode(false); } };
-            tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedIndex == 2) { tagBox = null; FillTags(); if (tagWall.Current == null && tagWall.Items.Count > 0) tagWall.Go(0); } else if (tabs.SelectedIndex == 1) FillWall(); else if (cur != null) ShowScan(cur); };
+            tabs.Deselecting += (s, e) => { if (tabs.SelectedIndex == 1) { StoreFields(); CropMode(false); } };
+            tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedIndex == 1) { tagBox = null; FillTags(); if (tagWall.Current == null && tagWall.Items.Count > 0) tagWall.Go(0); } else if (cur != null) ShowScan(cur); };
             Controls.Add(tabs); Controls.Add(top);
         }
 
@@ -158,13 +134,13 @@ namespace VibeCropper
             catch (Exception ex) { MessageBox.Show(this, "That folder can't be read.\n\n" + ex.Message, Text); return; }
             if (files.Length == 0) { MessageBox.Show(this, "No pictures were found in that folder.", Text); return; }
             StoreFields(); lock (faceQ) { faceQ.Clear(); facesLeft = 0; } CropMode(false); shown4 = null; tagCrop.Image = null; tagWall.Current = null; tagBox = null;
-            lock (jobs) jobs.Clear(); pending = 0; total = 0; undo.Clear(); cur = null; canvas.Image = null; editor.Image = null; editor.Selected = null; wall.Current = null;
+            lock (jobs) jobs.Clear(); pending = 0; total = 0; undo.Clear(); cur = null; canvas.Image = null;
             inDir = dir; var parent = Directory.GetParent(dir); outDir = Path.Combine(parent == null ? dir : parent.FullName, "Cropped photos");
             scans.Clear(); foreach (var f in files) scans.Add(new ScanItem { Path = f });
             LoadProgress();
             list.BeginUpdate(); list.Items.Clear(); foreach (var s in scans) list.Items.Add(new ListViewItem(new[] { s.Name, "" })); list.EndUpdate();
             foreach (var s in scans) { Row(s); Queue(s, false); }
-            list.Items[0].Selected = true; FillWall(); Status();
+            list.Items[0].Selected = true; if (tabs.SelectedIndex == 1) FillTags(); Status();
         }
 
         // Progress lives in the user's app data, keyed by scan folder, so nothing is added to the photo folders.
@@ -268,7 +244,7 @@ namespace VibeCropper
                             if (redo) { s.Boxes = r; s.Done = true; s.Edited = false; s.NeedsSave = true; changed = true; }
                             else for (int i = 0; i < s.Boxes.Count && i < r.Count; i++) s.Boxes[i].Thumb = r[i].Thumb;
                         }
-                        QueueFaces(s); if (pending == 0) Rematch(); Row(s); if (s == cur) ShowBoxes(); if (tabs.SelectedIndex == 1) FillWall();
+                        QueueFaces(s); if (pending == 0) Rematch(); Row(s); if (s == cur) ShowBoxes(); if (tabs.SelectedIndex == 1) FillTags();
                     }
                     Status();
                 });
@@ -291,7 +267,7 @@ namespace VibeCropper
         }
 
         // ---------- showing things ----------
-        ScanItem shown1, shown2;
+        ScanItem shown1;
         void LoadInto(ScanCanvas c, ScanItem s, Action then)
         {
             ThreadPool.QueueUserWorkItem(_ =>
@@ -300,7 +276,7 @@ namespace VibeCropper
                 try { var im = WorkImage.Load(s.Path, c == canvas ? 150 : 220); b = im.ToBitmap(); k = im.Scale; } catch (Exception ex) { err = ex.Message; }
                 Ui1(() =>
                 {
-                    if ((c == canvas ? shown1 : c == tagCrop ? shown4 : shown2) != s) { if (b != null) b.Dispose(); return; }
+                    if ((c == canvas ? shown1 : shown4) != s) { if (b != null) b.Dispose(); return; }
                     if (c.Image != null) c.Image.Dispose(); c.Image = b; c.ImgScale = k; if (err != null) c.Message = "This scan could not be opened: " + err; then(); c.FitView();
                 });
             });
@@ -315,85 +291,62 @@ namespace VibeCropper
             canvas.Boxes = cur.Boxes; if (!cur.Boxes.Contains(canvas.Selected)) canvas.Selected = null; canvas.Invalidate();
             strip.SetItems(cur.Boxes.Select((b, i) => new GridEntry { Scan = cur, Box = b, Caption = (i + 1).ToString() }).ToList());
         }
-        void FillWall()
-        {
-            var keep = wall.Current;
-            wall.SetItems(scans.SelectMany(s => s.Boxes.Select((b, i) => new GridEntry { Scan = s, Box = b, Caption = s.Name + " #" + (i + 1) }))
-                .Where(g => !onlyCheck.Checked || g.Box.NeedsCheck || (keep != null && g.Box == keep.Box)).ToList());
-            if (wall.Current == null && keep != null) ShowPhoto(); Status();
-        }
         void OpenInReview(GridEntry g)
         {
-            if (g == null) return; onlyCheck.Checked = false; tabs.SelectedIndex = 1; FillWall();
-            int i = wall.Items.FindIndex(x => x.Box == g.Box); if (i >= 0) wall.Go(i);
-        }
-        void Redraw(bool on)
-        {
-            if (on && (editor.Image == null || wall.Current == null)) return;
-            editor.DrawMode = on; editor.Focused1 = !on; redraw.Text = on ? "Cancel drawing" : "Edit crop: draw a new box"; editor.FitView();
-            if (on) status.Text = "Drag a box around this photo on the scan.";
+            if (g == null) return; tabs.SelectedIndex = 1; people.SelectedIndex = 0; FillTags();
+            int i = tagWall.Items.FindIndex(x => x.Box == g.Box); if (i >= 0) tagWall.Go(i);
         }
         void ClearBoxes()
         {
             if (cur == null || cur.Boxes.Count == 0) return; PushUndo(cur); cur.Boxes = new List<PhotoBox>(); cur.Edited = true; Touch(cur); drawBoxes.Checked = true;
             status.Text = "Boxes cleared. Drag a box around each photo. Ctrl+Z brings the old ones back.";
         }
-        void ShowPhoto()
-        {
-            if (editor.DrawMode) Redraw(false);
-            var g = wall.Current; if (g == null) { editor.Selected = null; editor.Boxes = new List<PhotoBox>(); shown2 = null; if (editor.Image != null) editor.Image.Dispose(); editor.Image = null; editor.Invalidate(); SetResult(null); return; }
-            editor.Boxes = g.Scan.Boxes; editor.Selected = g.Box; SyncTilt();
-            if (shown2 == g.Scan && editor.Image != null) { editor.FitView(); DrawResult(); }
-            else { shown2 = g.Scan; if (editor.Image != null) { editor.Image.Dispose(); editor.Image = null; } editor.Message = "Loading..."; editor.Invalidate(); SetResult(g.Box.Thumb == null ? null : new Bitmap(g.Box.Thumb)); LoadInto(editor, g.Scan, DrawResult); }
-        }
-        void SyncTilt() { loading = true; if (wall.Current != null) tilt.Value = Math.Max(-150, Math.Min(150, (int)Math.Round(-wall.Current.Box.Angle * 10))); tiltL.Text = "Straighten " + (tilt.Value / 10.0).ToString("0.0") + "°"; loading = false; }
-        void SetResult(Image i) { var o = result.Image; result.Image = i; if (o != null) o.Dispose(); }
-        void DrawResult() { if (editor.Image != null && editor.Selected != null) SetResult(Cropper.Render(editor.Image, editor.ImgScale, editor.Selected, Ui.S(560), true)); }
 
         // ---------- editing ----------
         void PushUndo(ScanItem s) { if (s != null) undo.Push(Tuple.Create(s, s.Boxes.Select(ScanCanvas.Copy).ToList(), s.Edited)); }
         void Undo()
         {
             if (undo.Count == 0) return; var u = undo.Pop(); if (!scans.Contains(u.Item1)) return;
-            int at = wall.Current != null && wall.Current.Scan == u.Item1 ? u.Item1.Boxes.IndexOf(wall.Current.Box) : -1;
-            bool crop = cropping; int at3 = tabs.SelectedIndex == 2 && tagWall.Current != null && tagWall.Current.Scan == u.Item1 ? u.Item1.Boxes.IndexOf(tagWall.Current.Box) : -1;
-            u.Item1.Boxes = u.Item2; u.Item1.Edited = u.Item3; Touch(u.Item1);
+            bool crop = cropping; int at = tabs.SelectedIndex == 1 && tagWall.Current != null && tagWall.Current.Scan == u.Item1 ? u.Item1.Boxes.IndexOf(tagWall.Current.Box) : -1;
+            // Bringing back a deleted photo: go to it.
+            var had = u.Item1.Boxes; int back = u.Item2.Count > had.Count ? u.Item2.FindIndex(b => !had.Any(c => c.Cx == b.Cx && c.Cy == b.Cy && c.W == b.W && c.H == b.H)) : -1;
+            if (back >= 0 && tabs.SelectedIndex == 1) at = back;
+            u.Item1.Boxes = u.Item2; u.Item1.Edited = u.Item3 || back >= 0; Touch(u.Item1);
             foreach (var b in u.Item2) if (b.Thumb == null) { Queue(u.Item1, false); break; }
-            if (at >= 0 && at < u.Item2.Count) { int i = wall.Items.FindIndex(x => x.Box == u.Item2[at]); if (i >= 0) wall.Go(i); }
-            if (at3 >= 0 && at3 < u.Item2.Count)
+            if (at >= 0 && at < u.Item2.Count)
             {
-                int i = tagWall.Items.FindIndex(x => x.Box == u.Item2[at3]); if (i < 0) { people.SelectedIndex = 0; i = tagWall.Items.FindIndex(x => x.Box == u.Item2[at3]); }
+                int i = tagWall.Items.FindIndex(x => x.Box == u.Item2[at]); if (i < 0) { people.SelectedIndex = 0; i = tagWall.Items.FindIndex(x => x.Box == u.Item2[at]); }
                 if (i >= 0) { tagWall.Go(i); if (crop) CropMode(true); }
             }
         }
         void Touch(ScanItem s)
         {
-            s.Version++; s.EditAt = DateTime.UtcNow; s.NeedsSave = true; changed = true; Row(s); if (s == cur) ShowBoxes(); if (tabs.SelectedIndex == 1) FillWall(); if (tabs.SelectedIndex == 2) { tagBox = null; FillTags(); } QueueFaces(s); Status();
+            s.Version++; s.EditAt = DateTime.UtcNow; s.NeedsSave = true; changed = true; Row(s); if (s == cur) ShowBoxes(); if (tabs.SelectedIndex == 1) { tagBox = null; FillTags(); } QueueFaces(s); Status();
         }
         void BoxChanged(ScanItem s, PhotoBox b)
         {
             if (s == null || b == null) return; b.NeedsCheck = false; b.FacesDone = false; s.Edited = true;
-            var c = tabs.SelectedIndex == 2 ? tagCrop : tabs.SelectedIndex == 1 ? editor : canvas; if (c.Image != null) b.Thumb = Cropper.Render(c.Image, c.ImgScale, b, 280, true);
-            Touch(s); if (c == editor) DrawResult();
+            var c = tabs.SelectedIndex == 1 ? tagCrop : canvas; if (c.Image != null) b.Thumb = Cropper.Render(c.Image, c.ImgScale, b, 280, true);
+            Touch(s);
         }
-        GridEntry Active() { return tabs.SelectedIndex == 2 ? tagWall.Current : tabs.SelectedIndex == 1 ? wall.Current : strip.Current; }
+        GridEntry Active() { return tabs.SelectedIndex == 1 ? tagWall.Current : strip.Current; }
         void Turn(int q)
         {
             var g = Active(); if (g == null) { status.Text = "Click a photo first."; return; }
             PushUndo(g.Scan); g.Box.Turns = (g.Box.Turns + q) % 4; g.Box.NeedsCheck = false; g.Scan.Edited = true; if (!g.Box.Faces.Any(f => f.Known)) g.Box.FacesDone = false;
             if (g.Box.Thumb != null) { var t = new Bitmap(g.Box.Thumb); t.RotateFlip(q == 1 ? RotateFlipType.Rotate90FlipNone : q == 2 ? RotateFlipType.Rotate180FlipNone : RotateFlipType.Rotate270FlipNone); g.Box.Thumb = t; }
-            Touch(g.Scan); if (tabs.SelectedIndex == 1) DrawResult();
+            Touch(g.Scan);
         }
         void Remove()
         {
-            var g = Active(); if (g == null) return; bool w = tabs.SelectedIndex == 1; int i = w ? wall.Items.IndexOf(g) : -1;
-            PushUndo(g.Scan); g.Scan.Boxes.Remove(g.Box); g.Scan.Edited = true; Touch(g.Scan); if (w && wall.Items.Count > 0) wall.Go(Math.Min(i, wall.Items.Count - 1)); status.Text = "Photo removed from the results. Ctrl+Z brings it back.";
+            var g = Active(); if (g == null) return; var w = tabs.SelectedIndex == 1 ? tagWall : null; int i = w != null ? w.Items.IndexOf(g) : -1;
+            PushUndo(g.Scan); g.Scan.Boxes.Remove(g.Box); g.Scan.Edited = true; Touch(g.Scan); if (w != null && w.Items.Count > 0) w.Go(Math.Min(i, w.Items.Count - 1)); status.Text = "Photo deleted. Your scan is untouched, and Undo brings the photo back.";
         }
         void Ok()
         {
-            var g = wall.Current; if (g == null) { wall.Go(0); return; }
-            int i = wall.Items.IndexOf(g); if (g.Box.NeedsCheck) { PushUndo(g.Scan); g.Box.NeedsCheck = false; g.Scan.Edited = true; Row(g.Scan); changed = true; }
-            if (i + 1 < wall.Items.Count) { wall.Go(i + 1); if (onlyCheck.Checked) FillWall(); } else { status.Text = "That was the last photo."; wall.Invalidate(); }
+            StoreFields(); var g = tagWall.Current; if (g == null) { tagWall.Go(0); return; }
+            int i = tagWall.Items.IndexOf(g); if (g.Box.NeedsCheck) { PushUndo(g.Scan); g.Box.NeedsCheck = false; g.Scan.Edited = true; Row(g.Scan); changed = true; }
+            if (i + 1 < tagWall.Items.Count) tagWall.Go(i + 1); else status.Text = "That was the last photo."; FillTags();
         }
         void Redetect()
         {
@@ -484,18 +437,17 @@ namespace VibeCropper
 
         protected override bool ProcessCmdKey(ref Message m, Keys k)
         {
-            if (tabs.SelectedIndex == 2 && k == (Keys.Control | Keys.Z) && !(ActiveControl is TextBoxBase) && !(ActiveControl is ComboBox)) { Undo(); return true; }
-            if (tabs.SelectedIndex == 2 && k == Keys.Escape && cropping) { if (tagCrop.DrawMode) TagRedraw(false); else CropMode(false); return true; }
-            if (tabs.SelectedIndex == 2) return base.ProcessCmdKey(ref m, k);      // letters belong to the text boxes here
+            if (tabs.SelectedIndex == 1 && k == (Keys.Control | Keys.Z) && !(ActiveControl is TextBoxBase) && !(ActiveControl is ComboBox)) { Undo(); return true; }
+            if (tabs.SelectedIndex == 1 && k == Keys.Escape && cropping) { if (tagCrop.DrawMode) TagRedraw(false); else CropMode(false); return true; }
+            if (tabs.SelectedIndex == 1 && k == Keys.Delete && ActiveControl == tagWall) { Remove(); return true; }
+            if (tabs.SelectedIndex == 1) return base.ProcessCmdKey(ref m, k);      // letters belong to the text boxes here
             if (k == (Keys.Control | Keys.Z)) { Undo(); return true; }
             if (!(ActiveControl is TrackBar) || k == Keys.Space)
             {
                 if (k == Keys.R) { Turn(1); return true; }
                 if (k == Keys.L) { Turn(3); return true; }
                 if (k == Keys.U) { Turn(2); return true; }
-                if (k == Keys.Delete) { if (tabs.SelectedIndex == 0 && canvas.Selected != null) strip.Current = strip.Items.FirstOrDefault(i => i.Box == canvas.Selected); Remove(); return true; }
-                if (k == Keys.Escape && editor.DrawMode) { Redraw(false); return true; }
-                if (k == Keys.Space && tabs.SelectedIndex == 1) { Ok(); return true; }
+                if (k == Keys.Delete) { if (canvas.Selected != null) strip.Current = strip.Items.FirstOrDefault(i => i.Box == canvas.Selected); Remove(); return true; }
             }
             return base.ProcessCmdKey(ref m, k);
         }
