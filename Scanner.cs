@@ -12,7 +12,8 @@ using System.Threading;
 
 namespace CropScan
 {
-    public class ScannerInfo { public string Id, Name; public override string ToString() { return Name; } }
+    public class ScannerInfo { public string Id, Name; public List<string> Also = new List<string>(); public bool Is(string id) { return Also.Concat(new[] { Id }).Contains(id, StringComparer.OrdinalIgnoreCase); }      // Also: other names Windows has for the same scanner
+        public override string ToString() { return Name; } }
     /// <summary>What a scanner says it can do. Sizes in inches.</summary>
     public class ScannerCaps { public double BedW = 8.5, BedH = 11.7; public List<int> Dpi = new List<int>(); public bool Flatbed = true, Feeder, Duplex; }
     public class ScanSettings
@@ -22,13 +23,41 @@ namespace CropScan
     }
 
     /// <summary>The scanner side, separate so it can be replaced by a pretend scanner in tests.</summary>
-    public interface IScanners { List<ScannerInfo> List(); ScannerCaps Caps(string id); List<string> Scan(string id, ScanSettings s, string folder); }
+    public interface IScanners { List<ScannerInfo> List(); ScannerCaps Caps(string id); List<string> Scan(string id, ScanSettings s, string folder); IDisposable Watch(Action<string> pressed); }
+
+    [ComImport, Guid("2E9A5206-2360-49DF-9D9B-1762B4BEAE77"), InterfaceType(ComInterfaceType.InterfaceIsIDispatch)]
+    public interface IWiaEvents { [DispId(1)] void OnEvent([MarshalAs(UnmanagedType.BStr)] string eventId, [MarshalAs(UnmanagedType.BStr)] string deviceId, [MarshalAs(UnmanagedType.BStr)] string itemId); }
+    [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
+    public class WiaSink : IWiaEvents { public Action<string, string> Got; public void OnEvent(string e, string d, string i) { var g = Got; if (g != null) g(e, d); } }
+    /// <summary>Listens for the scan button on any connected scanner, on a thread of its own, until disposed.</summary>
+    public class ButtonWatch : IDisposable
+    {
+        public const string ScanButton = "{A6C5A715-8C6E-11D2-977A-0000F87A926F}"; public readonly ManualResetEvent Ready = new ManualResetEvent(false); public Exception Error; System.Windows.Forms.ApplicationContext ctx; System.Windows.Forms.Control pump;
+        public ButtonWatch(Action<string> pressed)
+        {
+            WiaScanners.Run(() =>
+            {
+                object m = null; System.Runtime.InteropServices.ComTypes.IConnectionPoint cp = null; int cookie = 0;
+                try
+                {
+                    pump = new System.Windows.Forms.Control(); pump.CreateControl(); var h = pump.Handle; ctx = new System.Windows.Forms.ApplicationContext(); dynamic dm = WiaScanners.New("WIA.DeviceManager"); m = dm;
+                    var g = typeof(IWiaEvents).GUID; ((System.Runtime.InteropServices.ComTypes.IConnectionPointContainer)m).FindConnectionPoint(ref g, out cp);
+                    cp.Advise(new WiaSink { Got = (e, d) => { if (string.Equals(e, ScanButton, StringComparison.OrdinalIgnoreCase)) pressed(d); } }, out cookie); dm.RegisterEvent(ScanButton, "*");
+                }
+                catch (Exception ex) { Error = ex; Ready.Set(); return; }
+                Ready.Set(); System.Windows.Forms.Application.Run(ctx);
+                try { dynamic dm = m; dm.UnregisterEvent(ScanButton, "*"); cp.Unadvise(cookie); } catch (Exception) { }
+                pump.Dispose();
+            });
+        }
+        public void Dispose() { if (Ready.WaitOne(2000) && Error == null) try { pump.BeginInvoke((Action)(() => ctx.ExitThread())); } catch (InvalidOperationException) { } }
+    }
 
     /// <summary>Scanners through Windows Image Acquisition, which every scanner driver for Windows supports.</summary>
     public class WiaScanners : IScanners
     {
         const string Bmp = "{B96B3CAB-0728-11D3-9D7B-0000F81EF32E}";
-        static dynamic New(string n) { var t = Type.GetTypeFromProgID(n); if (t == null) throw new InvalidOperationException("Windows' scanner support is not available on this PC."); return Activator.CreateInstance(t); }
+        internal static dynamic New(string n) { var t = Type.GetTypeFromProgID(n); if (t == null) throw new InvalidOperationException("Windows' scanner support is not available on this PC."); return Activator.CreateInstance(t); }
         static dynamic Prop(dynamic o, int id) { foreach (dynamic p in o.Properties) if ((int)p.PropertyID == id) return p; return null; }
         static int Int(dynamic o, int id, int no) { try { dynamic p = Prop(o, id); return p == null ? no : Convert.ToInt32(p.Value); } catch (Exception) { return no; } }
         static bool Put(dynamic o, int id, int v) { try { dynamic p = Prop(o, id); if (p == null) return false; if (Convert.ToInt32(p.Value) != v) p.Value = v; return true; } catch (COMException) { return false; } catch (ArgumentException) { return false; } }
@@ -42,8 +71,9 @@ namespace CropScan
                 var g = Regex.Match(port + " " + id, "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", RegexOptions.IgnoreCase); l.Add(Tuple.Create(new ScannerInfo { Id = id, Name = name }, g.Success ? g.Value.ToLowerInvariant() : id, id.IndexOf("Escl", StringComparison.OrdinalIgnoreCase) >= 0));
             }
             // A network scanner can be listed twice; the eSCL entry offers more resolutions.
-            return l.GroupBy(x => x.Item2).Select(x => x.OrderByDescending(y => y.Item3).First().Item1).ToList();
+            return l.GroupBy(x => x.Item2).Select(x => { var o = x.OrderByDescending(y => y.Item3).Select(y => y.Item1).ToList(); o[0].Also = o.Skip(1).Select(y => y.Id).ToList(); return o[0]; }).ToList();
         }
+        public IDisposable Watch(Action<string> pressed) { return new ButtonWatch(pressed); }
         static dynamic Connect(string id)
         {
             dynamic m = New("WIA.DeviceManager"); foreach (dynamic d in m.DeviceInfos) if ((string)d.DeviceID == id) return d.Connect(); throw new InvalidOperationException("That scanner is no longer connected.");
@@ -80,7 +110,7 @@ namespace CropScan
         static void Size1(dynamic it, int id, int v) { int hi = v; try { hi = Convert.ToInt32(Prop(it, id).SubTypeMax); } catch (Exception) { } if (!Put(it, id, Math.Min(v, hi))) throw new InvalidOperationException("The scanner didn't accept that size. Pick another size."); }
 
         /// <summary>WIA needs its own kind of thread. The result comes back on whatever thread done uses.</summary>
-        public static void Run(Action a) { var t = new Thread(() => a()) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start(); }
+        public static void Run(Action a) { var t = new Thread(() => { a(); GC.Collect(); GC.WaitForPendingFinalizers(); }) { IsBackground = true }; t.SetApartmentState(ApartmentState.STA); t.Start(); }
         public static string Explain(Exception e)
         {
             var c = e as COMException; if (c == null) return e.Message;

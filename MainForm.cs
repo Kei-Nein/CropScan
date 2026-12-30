@@ -11,7 +11,8 @@ namespace CropScan
 {
     public class ScanItem
     {
-        public string Path, Error; public bool Done, Edited, NeedsSave = true, Busy;
+        public string Path, Error; public bool Done, Edited, NeedsSave = true, Busy, Fresh;      // Fresh: just scanned here, so its photos are saved without waiting for a change
+       
         public DateTime EditAt; public int Version;                                 // bumped on every change so late results are ignored
         public List<PhotoBox> Boxes = new List<PhotoBox>();
         public List<string> Saved = new List<string>();     // files this program wrote for the scan
@@ -60,7 +61,7 @@ namespace CropScan
 
         void Build()
         {
-            var top = Flow(Btn("Open scans folder...", (s, e) => PickIn()), Btn("Scan...", (s, e) => { tabs.SelectedTab = scanPage; }), Btn("Save photos to...", (s, e) => PickOut()), saveBtn = Btn("Save all photos", (s, e) => SaveAll(), true), Btn("Undo  (Ctrl+Z)", (s, e) => Undo()), autoSave = new CheckBox { Text = "Save my changes automatically", Checked = true, AutoSize = true, Margin = new Padding(Ui.S(8), Ui.S(8), 0, 0) });
+            var top = Flow(Btn("Open scans folder...", (s, e) => PickIn()), Btn("Scan...", (s, e) => { tabs.SelectedTab = scanPage; }), scanNext = Btn("Scan next", (s, e) => StartScan(false), true), Btn("Save photos to...", (s, e) => PickOut()), saveBtn = Btn("Save all photos", (s, e) => SaveAll(), true), Btn("Undo  (Ctrl+Z)", (s, e) => Undo()), autoSave = new CheckBox { Text = "Save my changes automatically", Checked = true, AutoSize = true, Margin = new Padding(Ui.S(8), Ui.S(8), 0, 0) });
             bar = new ProgressBar { Width = Ui.S(200), Height = Ui.S(20), Margin = new Padding(Ui.S(14), Ui.S(9), Ui.S(4), 0), Visible = false }; status = Lbl("Open the folder with your scans to begin."); status.Margin = new Padding(Ui.S(8), Ui.S(10), 0, 0);
             top.Controls.Add(bar); top.Controls.Add(status);
 
@@ -74,7 +75,7 @@ namespace CropScan
             canvas = new ScanCanvas { Dock = DockStyle.Fill, Message = "Open the folder with your scans to begin." };
             var hint = new Label { Dock = DockStyle.Bottom, AutoSize = false, Height = Ui.S(24), ForeColor = Ui.Dim, TextAlign = ContentAlignment.MiddleCenter, Text = "Before: drag an outline to fix it. Drag on an empty area to add a photo. Orange = worth checking." };
             drawBoxes = new CheckBox { Text = "Draw boxes: every drag adds a photo", AutoSize = true, Margin = new Padding(Ui.S(6), Ui.S(8), Ui.S(8), 0) }; drawBoxes.CheckedChanged += (s, e) => canvas.DrawMode = drawBoxes.Checked;
-            var canvasTools = Flow(drawBoxes, Btn("Clear all boxes on this scan", (s, e) => ClearBoxes()));
+            var canvasTools = Flow(drawBoxes, Btn("Clear all boxes on this scan", (s, e) => ClearBoxes()), scanNote = Lbl("")); scanNext.Visible = false; scanNote.ForeColor = Ui.Accent;
             canvas.SelectionChanged += () => { var it = strip.Items.FirstOrDefault(i => i.Box == canvas.Selected); strip.Current = it; strip.Invalidate(); };
             canvas.BeforeEdit += () => PushUndo(cur); canvas.EditFinished += () => BoxChanged(cur, canvas.Selected);
 
@@ -292,7 +293,7 @@ namespace CropScan
         {
             int n = scans.Sum(s => s.Boxes.Count), chk = scans.Sum(s => s.Boxes.Count(b => b.NeedsCheck)), bad = scans.Count(s => s.Error != null);
             if (total > 0) { bar.Maximum = total; bar.Value = Math.Max(0, Math.Min(total, total - pending)); }
-            if (saving) return;
+            ScanNote(); if (saving) return;
             status.Text = scans.Count == 0 ? "Open the folder with your scans to begin." :
                 (pending > 0 ? "Working: " + (total - pending) + " of " + total + " scans.  " : "") + (pending == 0 && facesLeft > 0 ? "Finding faces: " + facesLeft + " scans left.  " : "") + n + " photos found, " + chk + " worth checking." + (bad > 0 ? "  " + bad + " scans could not be read." : "") + "  Saves to: " + outDir;
         }
@@ -469,7 +470,7 @@ namespace CropScan
         void AutoSave(bool now)
         {
             if (!autoSave.Checked || saving || scans.Count == 0) return;
-            var todo = scans.Where(s => s.Done && s.NeedsSave && (s.Edited || s.Saved.Count > 0) && s.Error == null && (now || (DateTime.UtcNow - s.EditAt).TotalSeconds > 2.5)).ToList();
+            var todo = scans.Where(s => s.Done && s.NeedsSave && (s.Edited || s.Fresh || s.Saved.Count > 0) && s.Error == null && (now || (DateTime.UtcNow - s.EditAt).TotalSeconds > 2.5)).ToList();
             if (todo.Count > 0) Save(todo, true);
         }
         void Save(List<ScanItem> todo, bool silent)
@@ -506,7 +507,7 @@ namespace CropScan
                     Ui1(() =>
                     {
                         done++; if (!silent) bar.Value = Math.Min(bar.Maximum, done); if (!silent) status.Text = "Saving: " + done + " of " + plan.Count + " scans, " + photos + " photos.";
-                        if (err != null) { errors.Add(err); p.S.Saved = p.Old.Union(names).ToList(); } else { p.S.Saved = names; if (p.S.Version == p.Ver) p.S.NeedsSave = false; }
+                        if (err != null) { errors.Add(err); p.S.Saved = p.Old.Union(names).ToList(); } else { p.S.Saved = names; if (p.S.Version == p.Ver) p.S.NeedsSave = false; ScanNote(); }
                         changed = true;
                     });
                 }
