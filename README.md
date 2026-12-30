@@ -11,7 +11,7 @@ It needs 64-bit Windows 10 or 11, and there is nothing to install. The program i
 
 ## What it does
 
-- **Scanning.** Pick a scanner and set the mode (photo or document), source, size up to the full tray, image type, resolution, rotation and skew correction. Preview first and drag to scan only part of the glass. Photo scans are cropped, rotated and saved as separate photos, then shown so you can fix them or scan the next page; the original scan is kept. Documents are saved as PDF or pictures. The scan button on the scanner works too while CropScan is open. It works with scanners that have a Windows (WIA) driver.
+- **Scanning.** Pick a scanner and set the mode (photo or document), source, size up to the full tray, image type, resolution, rotation and skew correction. Preview first and drag to scan only part of the glass. Photo scans are cropped, rotated and saved as separate photos, then shown so you can fix them, delete the scan or scan the next page; the original scan is kept. Documents are saved as PDF or pictures. The scan button on the scanner works too: click **Set up the scanner's button** on the Scan tab once, and a press starts a scan, opening CropScan if needed. It works with scanners that have a Windows (WIA) driver.
 - **Automatic cropping.** Finds each photo on a scan, straightens it and saves it as its own file. Sliders control how much it splits and trims.
 - **No white borders.** Trims white print borders and the corner holders used in albums. This is on by default, and one button does it for photos you've already cropped.
 - **Automatic rotation.** Uses faces to work out which way is up. Photos without a clear face stay as scanned and are marked for checking.

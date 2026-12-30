@@ -134,7 +134,7 @@ namespace CropScan
             }
             drag = h; if (Selected != null) orig = Copy(Selected);
         }
-        public static PhotoBox Copy(PhotoBox b) { return new PhotoBox { Cx = b.Cx, Cy = b.Cy, W = b.W, H = b.H, Angle = b.Angle, Turns = b.Turns, NeedsCheck = b.NeedsCheck, Thumb = b.Thumb, Faces = b.Faces.Select(f => f.Copy()).ToList(), FacesDone = b.FacesDone, Dropped = b.Dropped.ToList(), Sig = b.Sig, SigOf = b.SigOf, NotDup = b.NotDup.ToList(), People = b.People, Place = b.Place, Year = b.Year, Notes = b.Notes }; }
+        public static PhotoBox Copy(PhotoBox b) { return new PhotoBox { Cx = b.Cx, Cy = b.Cy, W = b.W, H = b.H, Angle = b.Angle, Turns = b.Turns, NeedsCheck = b.NeedsCheck, Seen = b.Seen, Thumb = b.Thumb, Faces = b.Faces.Select(f => f.Copy()).ToList(), FacesDone = b.FacesDone, Dropped = b.Dropped.ToList(), Sig = b.Sig, SigOf = b.SigOf, NotDup = b.NotDup.ToList(), People = b.People, Place = b.Place, Year = b.Year, Notes = b.Notes }; }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
@@ -185,7 +185,7 @@ namespace CropScan
         }
     }
 
-    public class GridEntry { public ScanItem Scan; public PhotoBox Box; public string Caption; }
+    public class GridEntry { public ScanItem Scan; public PhotoBox Box; public string Caption; public Bitmap Big; }
 
     /// <summary>Scrolling wall of cropped photos.</summary>
     public class PhotoGrid : ScrollableControl
@@ -198,15 +198,28 @@ namespace CropScan
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             BackColor = Ui.Back; AutoScroll = true;
         }
-        int Cw { get { return Ui.S(Cell); } }
-        int Ch { get { return Ui.S(Cell + 18); } }
-        int Cols { get { return Math.Max(1, (Width - SystemInformation.VerticalScrollBarWidth) / Cw); } }
+        /// <summary>Makes the photos as large as the space allows instead of a fixed size.</summary>
+        public bool Fit, ShowSeen; int fitW, fitH, fitCols = 1;
+        int Cw { get { return Fit && fitW > 0 ? fitW : Ui.S(Cell); } }
+        int Ch { get { return Fit && fitH > 0 ? fitH : Ui.S(Cell + 18); } }
+        int Cols { get { return Fit && fitW > 0 ? fitCols : Math.Max(1, (Width - SystemInformation.VerticalScrollBarWidth) / Cw); } }
+        void FitCells()
+        {
+            int n = Items.Count; fitW = 0; if (n == 0 || Width < 40 || Height < 40) return; double best = 0; int least = Ui.S(Cell);
+            for (int c = 1; c <= n; c++)
+            {
+                int w = Width / c, h = (Height - 4) / ((n + c - 1) / c); if (w < least || h < least) continue; double sum = 0, aw = w - Ui.S(16), ah = h - Ui.S(32);
+                foreach (var it in Items) { var t = it.Box.Thumb; double x = t == null ? 1.5 : t.Width, y = t == null ? 1 : t.Height, k = Math.Min(aw / x, ah / y); sum += k * x * k * y; }
+                if (sum > best) { best = sum; fitW = w; fitH = h; fitCols = c; }
+            }
+            if (fitW > 0) return; int room = Width - SystemInformation.VerticalScrollBarWidth; fitCols = Math.Max(1, room / least); fitW = Math.Max(1, room / fitCols); fitH = fitW + Ui.S(18);      // too many to show at once: scroll
+        }
         public void SetItems(List<GridEntry> l)
         {
             var b = Current == null ? null : Current.Box; Items = l;
             Current = l.FirstOrDefault(i => i.Box == b); Relayout();
         }
-        void Relayout() { AutoScrollMinSize = new Size(0, (Items.Count + Cols - 1) / Cols * Ch + 4); Invalidate(); }
+        void Relayout() { if (Fit) FitCells(); AutoScrollMinSize = new Size(0, (Items.Count + Cols - 1) / Cols * Ch + 4); Invalidate(); }
         protected override void OnResize(EventArgs e) { base.OnResize(e); Relayout(); }
         protected override void OnScroll(ScrollEventArgs se) { base.OnScroll(se); Invalidate(); }
         protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); Invalidate(); }
@@ -219,12 +232,13 @@ namespace CropScan
             {
                 var it = Items[i]; var r = new Rectangle(i % cols * Cw, i / cols * Ch - top, Cw, Ch); r.Inflate(-Ui.S(3), -Ui.S(3));
                 using (var br = new SolidBrush(it == Current ? Color.FromArgb(60, 90, 140) : Ui.Panel)) g.FillRectangle(br, r);
-                var a = new Rectangle(r.X + Ui.S(5), r.Y + Ui.S(5), r.Width - Ui.S(10), r.Height - Ui.S(26)); var t = it.Box.Thumb;
+                var a = new Rectangle(r.X + Ui.S(5), r.Y + Ui.S(5), r.Width - Ui.S(10), r.Height - Ui.S(26)); var t = it.Big ?? it.Box.Thumb;
                 if (t != null)
                 {
                     double k = Math.Min((double)a.Width / t.Width, (double)a.Height / t.Height); int w = (int)(t.Width * k), h = (int)(t.Height * k);
                     g.DrawImage(t, a.X + (a.Width - w) / 2, a.Y + (a.Height - h) / 2, w, h);
                 }
+                if (ShowSeen && it.Box.Seen) using (var pen = new Pen(Ui.Good, Ui.S(3))) { var q = r; q.Inflate(-Ui.S(1), -Ui.S(1)); g.DrawRectangle(pen, q); }
                 var rb = RotateButton(i, top);
                 using (var br = new SolidBrush(Color.FromArgb(225, Ui.Accent))) g.FillEllipse(br, rb);
                 g.SmoothingMode = SmoothingMode.AntiAlias;

@@ -55,7 +55,7 @@ namespace CropScan
             people = new ListBox { Dock = DockStyle.Left, Width = Ui.S(230), BackColor = Ui.Panel, ForeColor = Ui.Text, BorderStyle = BorderStyle.None, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = Ui.S(24) };
             people.DrawItem += (s, e) => { if (e.Index < 0) return; e.DrawBackground(); TextRenderer.DrawText(e.Graphics, people.Items[e.Index].ToString(), people.Font, e.Bounds, (e.State & DrawItemState.Selected) != 0 ? Color.White : Ui.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis); };
             people.SelectedIndexChanged += (s, e) => { if (!filling) { FillTagWall(); if (tagWall.Items.Count > 0 && tagWall.Current == null) tagWall.Go(0); } };
-            tagWall = new PhotoGrid { Dock = DockStyle.Fill, Cell = 130, Empty = "No photos here." }; tagWall.CurrentChanged += ShowTags; tagWall.RotateClicked += () => Turn(1); tagWall.DeleteClicked += () => { StoreFields(); Remove(); };
+            tagWall = new PhotoGrid { Dock = DockStyle.Fill, Cell = 130, ShowSeen = true, Empty = "No photos here." }; tagWall.CurrentChanged += ShowTags; tagWall.RotateClicked += () => Turn(1); tagWall.DeleteClicked += () => { StoreFields(); Remove(); };
 
             var right = new Panel { Dock = DockStyle.Right, Width = Ui.S(620) };
             faceView = new FaceView { Dock = DockStyle.Fill }; faceView.FacePicked += () => { FaceRow(); faceName.Focus(); };
@@ -186,8 +186,14 @@ namespace CropScan
             }
             status.Text = "This scan now has " + g.Scan.Boxes.Count + " photos. Draw another box, or click Done drawing.";
         }
+        // ---------- which photos you have been through ----------
+        PhotoBox lookBox; DateTime lookFrom;
+        void Reviewed(PhotoBox b) { if (b == null || b.Seen) return; b.Seen = true; changed = true; tagWall.Invalidate(); }
+        /// <summary>Another photo is shown now, or none. The one before counts as looked at, unless it only flashed by.</summary>
+        void Look(PhotoBox b) { if (b == lookBox) return; if (lookBox != null && (DateTime.UtcNow - lookFrom).TotalMilliseconds > 400) Reviewed(lookBox); lookBox = b; lookFrom = DateTime.UtcNow; }
         void ShowTags()
         {
+            if (tabs.SelectedTab == tagPage) Look(tagWall.Current == null ? null : tagWall.Current.Box);
             var g = tagWall.Current;
             if (cropping) { if (g == null || tagCrop.Selected != g.Box) CropMode(false); else if (tagCrop.ViewTurns != g.Box.Turns) { tagCrop.ViewTurns = g.Box.Turns; tagCrop.FitView(); } }
             if (g == null) { tagBox = null; faceView.Box = null; faceView.Picked = null; if (faceView.Image != null) faceView.Image.Dispose(); faceView.Image = null; shown3 = null; faceView.Invalidate(); Fields(null); FaceRow(); return; }
@@ -216,7 +222,7 @@ namespace CropScan
         // ---------- editing ----------
         void TagEdited()
         {
-            var g = tagWall.Current; if (g == null) return; var s = g.Scan; s.Edited = true; s.NeedsSave = true; s.Version++; s.EditAt = DateTime.UtcNow; changed = true; Row(s);
+            var g = tagWall.Current; if (g == null) return; Reviewed(g.Box); var s = g.Scan; s.Edited = true; s.NeedsSave = true; s.Version++; s.EditAt = DateTime.UtcNow; changed = true; Row(s);
         }
         void NameFace(string name)
         {

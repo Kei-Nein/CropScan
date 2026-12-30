@@ -47,17 +47,37 @@ namespace CropScan
             sScanner = Pick(); sMode = Pick("Photo", "Document"); sSource = Pick("Flatbed"); sSize = Pick(Full, Drawn1); sColor = Pick("Color", "Grayscale", "Black & white"); sDpi = Pick("300 dpi", "600 dpi"); sRotate = Pick("None", "90° right", "180°", "90° left"); sFormat = Pick("JPEG", "PNG", "TIFF"); sSkew = new CheckBox { Text = "Correct skew", AutoSize = true, Margin = new Padding(Ui.S(4), Ui.S(8), 0, 0) };
             sBright = Slider(-100, 100, 0, 25); sContrast = Slider(-100, 100, 0, 25); sBright.Width = sContrast.Width = Ui.S(212); sBrightL = Lbl(""); sContrastL = Lbl(""); sDir = Lbl(""); sDir.MaximumSize = new Size(Ui.S(212), 0); sInfo = Lbl(""); sInfo.MaximumSize = new Size(Ui.S(330), 0); sInfo.ForeColor = Ui.Dim;
             var t = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Top, Padding = new Padding(Ui.S(4)) }; int n = 0; Action<Control, Control> row = (a, b) => { t.Controls.Add(a, 0, n); t.Controls.Add(b, 1, n++); };
-            row(Lbl("Scanner"), sScanner); row(Lbl(""), Btn("Look for scanners", (s, e) => FindScanners())); row(Lbl("Mode"), sMode); row(Lbl("Source"), sSource); row(Lbl("Size"), sSize); row(Lbl("Image type"), sColor); row(Lbl("Resolution"), sDpi); row(Lbl("Rotate"), sRotate); row(Lbl(""), sSkew); row(sBrightL, sBright); row(sContrastL, sContrast); row(Lbl("File type"), sFormat); row(Lbl("Saves to"), sDir); row(Lbl(""), Btn("Change folder...", (s, e) => PickScanDir()));
-            var side = new Panel { Dock = DockStyle.Left, Width = Ui.S(370), AutoScroll = true }; side.Controls.Add(t); var foot = Flow(sPreview = Btn("Preview", (s, e) => StartScan(true)), sScan = Btn("Scan", (s, e) => StartScan(false), true), sInfo); foot.Dock = DockStyle.Bottom; var left = new Panel { Dock = DockStyle.Left, Width = Ui.S(370) }; side.Dock = DockStyle.Fill; left.Controls.Add(side); left.Controls.Add(foot);
+            row(Lbl("Scanner"), sScanner); row(Lbl(""), Btn("Look for scanners", (s, e) => FindScanners())); row(Lbl(""), sSetBtn = Btn("Set up the scanner's button...", (s, e) => SetUpButton())); sSetBtn.Visible = false; row(Lbl("Mode"), sMode); row(Lbl("Source"), sSource); row(Lbl("Size"), sSize); row(Lbl("Image type"), sColor); row(Lbl("Resolution"), sDpi); row(Lbl("Rotate"), sRotate); row(Lbl(""), sSkew); row(sBrightL, sBright); row(sContrastL, sContrast); row(Lbl("File type"), sFormat); row(Lbl("Saves to"), sDir); row(Lbl(""), Btn("Change folder...", (s, e) => PickScanDir()));
+            var side = new Panel { Dock = DockStyle.Left, Width = Ui.S(370), AutoScroll = true }; side.Controls.Add(t); var foot = Flow(sPreview = Btn("Preview", (s, e) => StartScan(true)), sScan = Btn("Scan", (s, e) => StartScan(false), true), sDelete = Btn("Delete last scan", (s, e) => DeleteLast()), sInfo); sDelete.Enabled = false; foot.Dock = DockStyle.Bottom; var left = new Panel { Dock = DockStyle.Left, Width = Ui.S(370) }; side.Dock = DockStyle.Fill; left.Controls.Add(side); left.Controls.Add(foot);
             scanPage.Controls.Add(tray); scanPage.Controls.Add(left);
             sScanner.SelectedIndexChanged += (s, e) => { if (!scanFill) LoadCaps(); };
             sMode.SelectedIndexChanged += (s, e) => ScanMode(); EventHandler up = (s, e) => ScanInfo(); sColor.SelectedIndexChanged += up; sDpi.SelectedIndexChanged += up; sBright.ValueChanged += up; sContrast.ValueChanged += up;
             sSize.SelectedIndexChanged += (s, e) => { if (scanFill) return; string v = sSize.Text; var z = Sizes.FirstOrDefault(x => (string)x[0] == v); if (v == Full) tray.Area = RectangleF.Empty; else if (z != null) tray.Area = new RectangleF(0, 0, (float)Math.Min(caps.BedW, (double)z[1]), (float)Math.Min(caps.BedH, (double)z[2])); tray.Invalidate(); ScanInfo(); };
             tray.Drawn += () => { scanFill = true; sSize.SelectedItem = Drawn1; scanFill = false; ScanInfo(); };
             tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedTab != scanPage) return; ScanInfo(); if (!scanAsked) { scanAsked = true; FindScanners(); } };
-            FormClosing += (s, e) => SaveScanSet(); FormClosed += (s, e) => WatchButton(false); Shown += (s, e) => { LoadScanSet(); WatchButton(true); }; ScanMode(); return scanPage;
+            FormClosing += (s, e) => SaveScanSet(); FormClosed += (s, e) => WatchButton(false); Shown += (s, e) => { LoadScanSet(); WatchButton(true); if (PressAtStart != null) ButtonPressed(PressAtStart); }; ScanMode(); return scanPage;
         }
-        void WatchButton(bool on) { if (watch != null) { watch.Dispose(); watch = null; } if (on) watch = Scanners.Watch(id => Ui1(() => ButtonPressed(id))); }
+        public string PressAtStart; Button sSetBtn; ButtonPipe pipe;
+        void WatchButton(bool on)
+        {
+            if (watch != null) { watch.Dispose(); watch = null; } if (pipe != null) { pipe.Dispose(); pipe = null; }
+            if (on) { Action<string> p = id => Ui1(() => ButtonPressed(id)); watch = Scanners.Watch(p); pipe = new ButtonPipe(p); }
+        }
+        /// <summary>The ID under which Windows knows the chosen scanner's button, and who gets it now.</summary>
+        ButtonSetup.State ButtonNow(out string id, out string other)
+        {
+            id = other = null; var d = sScanner.SelectedItem as ScannerInfo; if (d == null) return ButtonSetup.State.NoButton;
+            foreach (var x in new[] { d.Id }.Concat(d.Also ?? new List<string>())) { var s = ButtonSetup.Get(x, Application.ExecutablePath, out other); if (s != ButtonSetup.State.NoButton) { id = x; return s; } }
+            return ButtonSetup.State.NoButton;
+        }
+        void ShowButtonSetup() { string id, other; sSetBtn.Visible = ButtonNow(out id, out other) == ButtonSetup.State.Other; }
+        void SetUpButton()
+        {
+            string id, other; if (ButtonNow(out id, out other) != ButtonSetup.State.Other) { ShowButtonSetup(); return; }
+            if (other != null && MessageBox.Show(this, "The scanner's button now opens " + other + ".\n\nUse it for CropScan instead?", "CropScan", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            sSetBtn.Enabled = false; sInfo.Text = "Windows will ask for permission. Click Yes."; string exe = Application.ExecutablePath;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => { bool ok = ButtonSetup.Elevate(id, exe); Ui1(() => { sSetBtn.Enabled = true; ShowButtonSetup(); sInfo.Text = ok && !sSetBtn.Visible ? "Done. Press the button on the scanner to scan." : "The scanner's button was not set up."; }); });
+        }
         /// <summary>The button on the scanner: the same as clicking Scan, with the settings on the Scan tab.</summary>
         void ButtonPressed(string id)
         {
@@ -88,7 +108,7 @@ namespace CropScan
         }
 
         // ---------- scanner ----------
-        void Busy(bool on, string text) { scanning = on; scanNext.Enabled = !on; scanNext.Text = on ? "Scanning..." : "Scan next"; sScan.Enabled = sPreview.Enabled = sScanner.Enabled = !on; if (!on) ScanInfo(); if (text != null) { sInfo.Text = text; sInfo.ForeColor = Ui.Text; } }
+        void Busy(bool on, string text) { scanning = on; scanNext.Enabled = !on; scanNext.Text = on ? "Scanning..." : "Scan next"; sScan.Enabled = sPreview.Enabled = sScanner.Enabled = !on; ShowDelete(); if (!on) ScanInfo(); if (text != null) { sInfo.Text = text; sInfo.ForeColor = Ui.Text; } }
         void FindScanners()
         {
             if (scanning) return; Busy(true, "Looking for scanners..."); var want = pressedEarly || sScanner.SelectedItem == null ? Get1("scanner") : ((ScannerInfo)sScanner.SelectedItem).Id;
@@ -108,7 +128,7 @@ namespace CropScan
             WiaScanners.Run(() =>
             {
                 ScannerCaps c = null; string err = null; try { c = Scanners.Caps(d.Id); } catch (Exception ex) { err = WiaScanners.Explain(ex); }
-                Ui1(() => { if (c == null) { c = new ScannerCaps(); c.Dpi.AddRange(new[] { 100, 200, 300, 600, 1200 }); capsOk = false; } else capsOk = true; UseCaps(c); Busy(false, err); if (pressedEarly) { pressedEarly = false; if (err == null) StartScan(false); } });
+                Ui1(() => { if (c == null) { c = new ScannerCaps(); c.Dpi.AddRange(new[] { 100, 200, 300, 600, 1200 }); capsOk = false; } else capsOk = true; UseCaps(c); ShowButtonSetup(); Busy(false, err); if (pressedEarly) { pressedEarly = false; if (err == null) StartScan(false); } });
             });
         }
         bool capsOk;
@@ -135,7 +155,7 @@ namespace CropScan
                 Ui1(() =>
                 {
                     if (fresh != null) { capsOk = true; UseCaps(fresh); } if (show != null) { if (tray.Image != null) tray.Image.Dispose(); tray.Image = show; tray.ImageArea = s.Area; tray.Invalidate(); }
-                    if (!doc) foreach (var f in made) AddScan(f); if (!string.IsNullOrEmpty(err)) tabs.SelectedTab = scanPage; if (!preview) lastScan = DateTime.UtcNow;
+                    if (!preview && made.Count > 0) lastMade = made; if (!doc) foreach (var f in made) AddScan(f); if (!string.IsNullOrEmpty(err)) tabs.SelectedTab = scanPage; if (!preview) lastScan = DateTime.UtcNow;
                     Busy(false, err == "" || (err == null && raw.Count == 0) ? "Scan cancelled." : err ?? (preview ? "Drag on the preview to scan only part of it, or click Scan." : "Saved " + string.Join(", ", made.Select(Path.GetFileName)) + (s.Deskew || s.Turns > 0 ? " (the picture here shows it before straightening and rotating)" : "") + (doc ? "." : " and cropped it. Put the next photos on the glass and click Scan next.")));
                 });
             });
@@ -172,6 +192,7 @@ namespace CropScan
             try
             {
                 string f = ScanSetFile(); if (f == null || !File.Exists(f)) return; foreach (var l in File.ReadAllLines(f)) { int i = l.IndexOf('='); if (i > 0) scanSet[l.Substring(0, i)] = l.Substring(i + 1); }
+                int px; if (int.TryParse(Get1("listwidth"), out px) && px >= 100 && px < 1000) list.Width = Ui.S(px); if (int.TryParse(Get1("photowidth"), out px) && px > 0) sideWish = Ui.S(px); SizeSide();
                 Choose(sMode, Get1("mode")); Choose(sColor, Get1("color")); if (Get1("dpi") != "") { if (!sDpi.Items.Contains(Get1("dpi"))) sDpi.Items.Add(Get1("dpi")); Choose(sDpi, Get1("dpi")); } Choose(sFormat, Get1("format")); int n; if (int.TryParse(Get1("rotate"), out n) && n >= 0 && n < 4) sRotate.SelectedIndex = n; sSkew.Checked = Get1("skew") == "1"; if (int.TryParse(Get1("bright"), out n)) sBright.Value = Math.Max(-100, Math.Min(100, n)); if (int.TryParse(Get1("contrast"), out n)) sContrast.Value = Math.Max(-100, Math.Min(100, n)); if (Get1("docs") != "") DocDir = Get1("docs");
                 string z = Get1("size"); if (z != "" && z != Drawn1) { if (!sSize.Items.Contains(z)) sSize.Items.Insert(1, z); Choose(sSize, z); }
             }
@@ -180,7 +201,7 @@ namespace CropScan
         void SaveScanSet()
         {
             string f = ScanSetFile(); if (f == null) return; var d = sScanner.SelectedItem as ScannerInfo;
-            try { File.WriteAllLines(f, new[] { "scanner=" + (d == null ? Get1("scanner") : d.Id), "mode=" + sMode.Text, "size=" + sSize.Text, "color=" + sColor.Text, "dpi=" + sDpi.Text, "rotate=" + sRotate.SelectedIndex, "skew=" + (sSkew.Checked ? 1 : 0), "bright=" + sBright.Value, "contrast=" + sContrast.Value, "format=" + sFormat.Text, "docs=" + (DocDir ?? "") }); } catch (Exception) { }
+            try { File.WriteAllLines(f, new[] { "scanner=" + (d == null ? Get1("scanner") : d.Id), "mode=" + sMode.Text, "size=" + sSize.Text, "color=" + sColor.Text, "dpi=" + sDpi.Text, "rotate=" + sRotate.SelectedIndex, "skew=" + (sSkew.Checked ? 1 : 0), "bright=" + sBright.Value, "contrast=" + sContrast.Value, "format=" + sFormat.Text, "docs=" + (DocDir ?? ""), "listwidth=" + (int)Math.Round(list.Width / Ui.K), "photowidth=" + (int)Math.Round(sideWish / Ui.K) }); } catch (Exception) { }
         }
     }
 }

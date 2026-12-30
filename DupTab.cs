@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -9,7 +10,7 @@ using System.Windows.Forms;
 
 namespace CropScan
 {
-    /// <summary>The "Duplicates found" tab: sets of matching photos, side by side.</summary>
+    /// <summary>The "Duplicates" tab: sets of matching photos, side by side.</summary>
     public partial class MainForm
     {
         const double SamePhoto = 0.90, VerySimilar = 0.60;       // measured on 1,945 real photos: below 0.6 unrelated photos start to appear
@@ -21,7 +22,7 @@ namespace CropScan
 
         TabPage BuildDupes()
         {
-            dupPage = new TabPage("4. Duplicates found") { BackColor = Ui.Back }; dupInfo = Lbl(""); dupInfo.Margin = new Padding(Ui.S(8), Ui.S(10), 0, 0);
+            dupPage = new TabPage("4. Duplicates") { BackColor = Ui.Back }; dupInfo = Lbl(""); dupInfo.Margin = new Padding(Ui.S(8), Ui.S(10), 0, 0);
             var top = Flow(dupPrev = Btn("< Previous set", (s, e) => StepDup(-1)), dupNext = Btn("Next set >", (s, e) => StepDup(1), true), dupNone = Btn("Keep them all: not duplicates", (s, e) => NotDupes()), dupInfo);
             dupGrid = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Ui.Back }; dupPage.Controls.Add(dupGrid); dupPage.Controls.Add(top); return dupPage;
         }
@@ -68,7 +69,7 @@ namespace CropScan
             var keep = dupAt < dupSets.Count ? dupSets[dupAt].Photos.Select(p => p.Box).ToList() : null; dupSets = FindSets();
             int same = dupGo != null ? dupSets.FindIndex(d => d.Photos.Any(p => p.Box == dupGo)) : keep == null ? -1 : dupSets.FindIndex(d => d.Photos.Any(p => keep.Contains(p.Box)));
             if (same >= 0) dupAt = same; dupGo = null; dupAt = Math.Max(0, Math.Min(dupAt, dupSets.Count - 1));
-            string t = "4. Duplicates found" + (dupSets.Count > 0 ? "  (" + dupSets.Count + ")" : ""); if (dupPage.Text != t) dupPage.Text = t; if (tabs.SelectedTab == dupPage) Ui1(ShowDupes);
+            string t = "4. Duplicates" + (dupSets.Count > 0 ? "  (" + dupSets.Count + ")" : ""); if (dupPage.Text != t) dupPage.Text = t; if (tabs.SelectedTab == dupPage) Ui1(ShowDupes);
         }
 
         // ---------- showing ----------
@@ -84,11 +85,17 @@ namespace CropScan
             for (int i = 0; i < cols; i++) dupGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / cols)); for (int i = 0; i < rows; i++) dupGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100f / rows));
             if (set != null) for (int i = 0; i < n; i++) dupGrid.Controls.Add(Card(set.Photos[i]), i % cols, i / cols); dupGrid.ResumeLayout();
         }
+        /// <summary>The size of the saved photo file, if it is saved and up to date.</summary>
+        string FileSize(GridEntry g)
+        {
+            int i = g.Scan.Boxes.IndexOf(g.Box); if (g.Scan.NeedsSave || i < 0 || i >= g.Scan.Saved.Count) return "";
+            try { var f = new FileInfo(Path.Combine(outDir, g.Scan.Saved[i])); return f.Exists ? ",  " + (f.Length / 1048576.0).ToString("0.0") + " MB" : ""; } catch (Exception) { return ""; }
+        }
         Control Card(GridEntry g)
         {
             var b = g.Box; bool side = b.Turns % 2 != 0; var p = new Panel { Dock = DockStyle.Fill, BackColor = Ui.Panel, Margin = new Padding(Ui.S(5)) }; var pic = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, Image = b.Thumb == null ? null : new Bitmap(b.Thumb) };
             var tags = Tags.People(b).Concat(new[] { b.Place, b.Year }).Where(x => !string.IsNullOrEmpty(x)).ToArray();
-            var info = new Label { Dock = DockStyle.Bottom, Height = Ui.S(40), ForeColor = Ui.Dim, TextAlign = ContentAlignment.MiddleCenter, Text = g.Caption + "   " + (side ? b.H : b.W).ToString("0") + " x " + (side ? b.W : b.H).ToString("0") + "\n" + (tags.Length > 0 ? string.Join(", ", tags) : "No tags") };
+            var info = new Label { Dock = DockStyle.Bottom, Height = Ui.S(60), ForeColor = Ui.Text, TextAlign = ContentAlignment.MiddleCenter, Text = g.Caption + "\nImage size: " + (side ? b.H : b.W).ToString("0") + " x " + (side ? b.W : b.H).ToString("0") + " pixels" + FileSize(g) + "\n" + (tags.Length > 0 ? string.Join(", ", tags) : "No tags") };
             var act = Flow(Btn("Keep this one, delete the rest", (s, e) => KeepOne(g), true), Btn("Delete this one", (s, e) => DeleteDup(g)), Btn("Open to edit", (s, e) => OpenInReview(g))); act.Dock = DockStyle.Bottom;
             p.Controls.Add(pic); p.Controls.Add(info); p.Controls.Add(act); var snap = ScanCanvas.Copy(b);
             ThreadPool.QueueUserWorkItem(_ =>

@@ -21,6 +21,7 @@ namespace CropScan
         public double Angle;      // tilt on the scan, degrees clockwise
         public int Turns;         // clockwise quarter turns applied after straightening
         public bool NeedsCheck;   // the program was not sure about this one
+        public bool Seen;         // you have looked at it or tagged it on the review tab
         public Bitmap Thumb;
         public List<Face> Faces = new List<Face>(); public bool FacesDone; public List<PointF> Dropped = new List<PointF>();   // Dropped: places you said are not a face
         public Sig Sig; public Bitmap SigOf; public List<string> NotDup = new List<string>();   // NotDup: photos you said are not a duplicate of this one

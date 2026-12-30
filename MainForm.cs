@@ -45,7 +45,7 @@ namespace CropScan
                 StoreFields(); if (!saving) AutoSave(true);
                 if (saving && quiet) { e.Cancel = true; closeNext = true; Enabled = false; status.Text = "Saving your last changes, then closing..."; return; }
                 if (saving && MessageBox.Show(this, "Photos are still being saved. Close anyway?", Text, MessageBoxButtons.YesNo) == DialogResult.No) { e.Cancel = true; return; }
-                closing = true; stopSave = true; if (changed) SaveProgress();
+                Look(null); closing = true; stopSave = true; if (changed) SaveProgress();
             };
         }
 
@@ -62,7 +62,7 @@ namespace CropScan
         TabPage autoPage, tagPage;
         void Build()
         {
-            var top = Flow(Btn("Open scans folder...", (s, e) => PickIn()), Btn("Scan...", (s, e) => { tabs.SelectedTab = scanPage; }), scanNext = Btn("Scan next", (s, e) => StartScan(false), true), Btn("Save photos to...", (s, e) => PickOut()), saveBtn = Btn("Save all photos", (s, e) => SaveAll(), true), Btn("Undo  (Ctrl+Z)", (s, e) => Undo()), autoSave = new CheckBox { Text = "Save my changes automatically", Checked = true, AutoSize = true, Margin = new Padding(Ui.S(8), Ui.S(8), 0, 0) });
+            var top = Flow(Btn("Open scans folder...", (s, e) => PickIn()), scanNext = Btn("Scan next", (s, e) => StartScan(false), true), Btn("Save photos to...", (s, e) => PickOut()), saveBtn = Btn("Save all photos", (s, e) => SaveAll(), true), Btn("Undo  (Ctrl+Z)", (s, e) => Undo()), autoSave = new CheckBox { Text = "Save my changes automatically", Checked = true, AutoSize = true, Margin = new Padding(Ui.S(8), Ui.S(8), 0, 0) });
             bar = new ProgressBar { Width = Ui.S(200), Height = Ui.S(20), Margin = new Padding(Ui.S(14), Ui.S(9), Ui.S(4), 0), Visible = false }; status = Lbl("Open the folder with your scans to begin."); status.Margin = new Padding(Ui.S(8), Ui.S(10), 0, 0);
             top.Controls.Add(bar); top.Controls.Add(status);
 
@@ -89,17 +89,19 @@ namespace CropScan
                 slide.Stop(); slide.Start();
             };
             split.ValueChanged += sl; trim.ValueChanged += sl; trimWhite.CheckedChanged += sl; SliderText();
-            var side = new Panel { Dock = DockStyle.Right, Width = Ui.S(336), Padding = new Padding(Ui.S(4)) };
+            var side = new Panel { Dock = DockStyle.Right, Width = Ui.S(336), Padding = new Padding(Ui.S(4)) }; sidePanel = side;
             var set = Flow(splitL, split, trimL, trim, trimWhite, Btn("Trim borders on all photos", (s, e) => TidyAll()), Btn("Detect this scan again", (s, e) => Redetect()), Btn("Use for all scans", (s, e) => ApplyAll()), Btn("Reset", (s, e) => { split.Value = 50; trim.Value = 50; }));
-            strip = new PhotoGrid { Dock = DockStyle.Fill, Cell = 152, Empty = "Cropped photos appear here." };
+            strip = new PhotoGrid { Dock = DockStyle.Fill, Cell = 152, Fit = true, Empty = "Cropped photos appear here." };
             strip.CurrentChanged += () => { canvas.Selected = strip.Current == null ? null : strip.Current.Box; canvas.Invalidate(); };
             strip.Opened += () => OpenInReview(strip.Current); strip.RotateClicked += () => Turn(1); strip.DeleteClicked += Remove;
-            var rot = Flow(Btn("Rotate 90°", (s, e) => Turn(1), true), Btn("Edit crop", (s, e) => { if (strip.Current == null) { status.Text = "Click a photo first."; return; } OpenInReview(strip.Current); CropMode(true); }), Btn("Delete", (s, e) => Remove())); rot.Dock = DockStyle.Bottom;
+            var rot = Flow(Btn("Rotate 90°", (s, e) => Turn(1), true), Btn("Edit crop", (s, e) => { if (strip.Current == null) { status.Text = "Click a photo first."; return; } OpenInReview(strip.Current); CropMode(true); }), Btn("Delete photo", (s, e) => Remove()), Btn("Delete scan", (s, e) => DeleteScan(cur, status))); rot.Dock = DockStyle.Bottom;
             var after = new Label { Dock = DockStyle.Top, Height = Ui.S(24), Text = "  After (double-click a photo to edit it)", ForeColor = Ui.Dim, TextAlign = ContentAlignment.MiddleLeft };
             side.Controls.Add(strip); side.Controls.Add(rot); side.Controls.Add(after); side.Controls.Add(set);
-            p1.Controls.Add(canvas); p1.Controls.Add(canvasTools); p1.Controls.Add(hint); p1.Controls.Add(side); p1.Controls.Add(list);
+            p1.Controls.Add(canvas); p1.Controls.Add(canvasTools); p1.Controls.Add(hint);
+            var sideEdge = new Splitter { Dock = DockStyle.Right, Width = Ui.S(6), BackColor = Ui.Panel, MinSize = Ui.S(336), MinExtra = Ui.S(260) }; var listEdge = new Splitter { Dock = DockStyle.Left, Width = Ui.S(6), BackColor = Ui.Panel, MinSize = Ui.S(120), MinExtra = Ui.S(260) };
+            p1.Controls.Add(sideEdge); p1.Controls.Add(side); p1.Controls.Add(listEdge); p1.Controls.Add(list); sideEdge.SplitterMoved += (s, e) => { if (!sizing) sideWish = side.Width; }; listEdge.SplitterMoved += (s, e) => SizeSide(); p1.Resize += (s, e) => SizeSide();
 
-            tabs.Deselecting += (s, e) => { if (tabs.SelectedTab == tagPage) { StoreFields(); CropMode(false); } };
+            tabs.Deselecting += (s, e) => { if (tabs.SelectedTab == tagPage) { StoreFields(); CropMode(false); Look(null); } };
             tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedTab == dupPage) ShowDupes(); else if (tabs.SelectedTab == tagPage) { tagBox = null; FillTags(); if (tagWall.Current == null && tagWall.Items.Count > 0) tagWall.Go(0); } else if (cur != null) ShowScan(cur); };
             Controls.Add(tabs); Controls.Add(top);
         }
@@ -137,7 +139,7 @@ namespace CropScan
             catch (Exception ex) { MessageBox.Show(this, "That folder can't be read.\n\n" + ex.Message, Text); return; }
             if (files.Length == 0) { MessageBox.Show(this, "No pictures were found in that folder.", Text); return; }
             StoreFields(); lock (faceQ) { faceQ.Clear(); facesLeft = 0; } CropMode(false); shown4 = null; tagCrop.Image = null; tagWall.Current = null; tagBox = null;
-            lock (jobs) jobs.Clear(); pending = 0; total = 0; undo.Clear(); linked.Clear(); dupPairs.Clear(); compared.Clear(); dupAt = 0; cur = null; canvas.Image = null;
+            lock (jobs) jobs.Clear(); pending = 0; total = 0; undo.Clear(); linked.Clear(); dupPairs.Clear(); compared.Clear(); dupAt = 0; gone.Clear(); cur = null; canvas.Image = null;
             inDir = dir; var parent = Directory.GetParent(dir); outDir = Path.Combine(parent == null ? dir : parent.FullName, "Cropped photos");
             scans.Clear(); foreach (var f in files) scans.Add(new ScanItem { Path = f });
             LoadProgress(); try { if (LastFile != null) File.WriteAllText(LastFile, Path.GetFullPath(dir)); } catch (Exception) { }
@@ -196,7 +198,7 @@ namespace CropScan
                 l.Add("SCAN\t" + Path.GetFileName(s.Path) + "\t" + (s.Edited ? 1 : 0) + "\t" + (s.NeedsSave ? 1 : 0));
                 foreach (var b in s.Boxes)
                 {
-                    l.Add(string.Join("\t", "BOX", b.Cx.ToString("R", I), b.Cy.ToString("R", I), b.W.ToString("R", I), b.H.ToString("R", I), b.Angle.ToString("R", I), b.Turns.ToString(I), b.NeedsCheck ? "1" : "0", b.FacesDone ? "1" : "0", E(b.People), E(b.Place), E(b.Year), E(b.Notes), string.Join(";", b.Dropped.Select(d => d.X.ToString("R", I) + ":" + d.Y.ToString("R", I))), string.Join(";", b.NotDup)));
+                    l.Add(string.Join("\t", "BOX", b.Cx.ToString("R", I), b.Cy.ToString("R", I), b.W.ToString("R", I), b.H.ToString("R", I), b.Angle.ToString("R", I), b.Turns.ToString(I), b.NeedsCheck ? "1" : "0", b.FacesDone ? "1" : "0", E(b.People), E(b.Place), E(b.Year), E(b.Notes), string.Join(";", b.Dropped.Select(d => d.X.ToString("R", I) + ":" + d.Y.ToString("R", I))), string.Join(";", b.NotDup), b.Seen ? "1" : "0"));
                     foreach (var f in b.Faces) l.Add(string.Join("\t", "FACE", f.X.ToString("R", I), f.Y.ToString("R", I), f.Size.ToString("R", I), E(f.Name), f.Auto ? "1" : "0", string.Join(";", f.No.Select(E)), Pack(f.Print)));
                 }
                 foreach (var f in s.Saved) l.Add("FILE\t" + f);
@@ -219,6 +221,7 @@ namespace CropScan
                     else if (p[0] == "BOX" && s != null)
                     {
                         var b = new PhotoBox { Cx = double.Parse(p[1], I), Cy = double.Parse(p[2], I), W = double.Parse(p[3], I), H = double.Parse(p[4], I), Angle = double.Parse(p[5], I), Turns = int.Parse(p[6]), NeedsCheck = p[7] == "1" }; s.Boxes.Add(b);
+                        if (p.Length > 15) b.Seen = p[15] == "1"; else if (p.Length > 12) b.Seen = p[9] + p[10] + p[11] + p[12] != "";      // stored before this was tracked: tagged means done
                         if (p.Length > 14) b.NotDup.AddRange(p[14].Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries));
                         if (p.Length > 13) { b.FacesDone = p[8] == "1"; b.People = D(p[9]); b.Place = D(p[10]); b.Year = D(p[11]); b.Notes = D(p[12]); foreach (var d in p[13].Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)) { var q = d.Split(':'); b.Dropped.Add(new PointF(float.Parse(q[0], I), float.Parse(q[1], I))); } }
                     }
@@ -273,8 +276,9 @@ namespace CropScan
                 catch (Exception ex) { err = ex.Message; }
                 Ui1(() =>
                 {
-                    if (!scans.Contains(s)) return;
+                    if (!scans.Contains(s) && !gone.Contains(s)) return;
                     pending--; if (pending <= 0) { pending = 0; total = 0; bar.Visible = false; }
+                    if (gone.Contains(s)) { if (pending == 0) Rematch(); Status(); return; }
                     if (ver == s.Version)
                     {
                         s.Error = err;
@@ -323,12 +327,33 @@ namespace CropScan
         void ShowScan(ScanItem s)
         {
             cur = s; canvas.Selected = null; ShowBoxes();
-            if (shown1 != s) { shown1 = s; LoadInto(canvas, s, () => { }); }
+            if (shown1 != s) { shown1 = s; imageOf = null; LoadInto(canvas, s, () => { imageOf = s; Sharpen(); }); }
         }
         void ShowBoxes()
         {
             canvas.Boxes = cur.Boxes; if (!cur.Boxes.Contains(canvas.Selected)) canvas.Selected = null; canvas.Invalidate();
-            strip.SetItems(cur.Boxes.Select((b, i) => new GridEntry { Scan = cur, Box = b, Caption = (i + 1).ToString() }).ToList());
+            strip.SetItems(cur.Boxes.Select((b, i) => new GridEntry { Scan = cur, Box = b, Caption = (i + 1).ToString() }).ToList()); Sharpen();
+        }
+        Panel sidePanel; int sideWish; bool sizing;      // sideWish: the width you dragged the photo side to, 0 = automatic
+        /// <summary>The scan has the shape of the scanner glass, so it needs only so much width. The photos get all the rest.</summary>
+        void SizeSide()
+        {
+            if (autoPage.Width < 100 || sizing) return; int free = autoPage.Width - list.Width - Ui.S(12), scan = (int)((autoPage.Height - Ui.S(84)) * 0.74) + Ui.S(24);
+            int w = Math.Max(Ui.S(336), Math.Min(sideWish > 0 ? sideWish : free - scan, free - Ui.S(260))); if (sidePanel.Width == w) return; sizing = true; sidePanel.Width = w; sizing = false;
+        }
+        readonly Dictionary<PhotoBox, Tuple<Bitmap, Bitmap>> sharp = new Dictionary<PhotoBox, Tuple<Bitmap, Bitmap>>(); ScanItem imageOf;
+        /// <summary>Gives the large photos beside the scan a sharper picture than the small previews.</summary>
+        void Sharpen()
+        {
+            if (cur == null || imageOf != cur || canvas.Image == null) return;
+            foreach (var k in sharp.Keys.Where(b => !cur.Boxes.Contains(b)).ToList()) { sharp[k].Item2.Dispose(); sharp.Remove(k); }
+            foreach (var g in strip.Items)
+            {
+                Tuple<Bitmap, Bitmap> t; if (g.Box.Thumb == null) continue;
+                if (!sharp.TryGetValue(g.Box, out t) || t.Item1 != g.Box.Thumb) { if (t != null) t.Item2.Dispose(); t = Tuple.Create(g.Box.Thumb, Cropper.Render(canvas.Image, canvas.ImgScale, g.Box, 900, true)); sharp[g.Box] = t; }
+                g.Big = t.Item2;
+            }
+            strip.Invalidate();
         }
         void OpenInReview(GridEntry g)
         {
@@ -392,7 +417,7 @@ namespace CropScan
         void Ok()
         {
             StoreFields(); var g = tagWall.Current; if (g == null) { tagWall.Go(0); return; }
-            int i = tagWall.Items.IndexOf(g); if (g.Box.NeedsCheck) { PushUndo(g.Scan); g.Box.NeedsCheck = false; g.Scan.Edited = true; Row(g.Scan); changed = true; }
+            Reviewed(g.Box); int i = tagWall.Items.IndexOf(g); if (g.Box.NeedsCheck) { PushUndo(g.Scan); g.Box.NeedsCheck = false; g.Scan.Edited = true; Row(g.Scan); changed = true; }
             if (i + 1 < tagWall.Items.Count) tagWall.Go(i + 1); else status.Text = "That was the last photo."; FillTags();
         }
         void Redetect()
@@ -551,13 +576,16 @@ namespace CropScan
         [STAThread]
         static void Main(string[] a)
         {
+            string exe = Application.ExecutablePath, press = ButtonSetup.FromArgs(a);
+            if (a.Length == 2 && a[0] == "/setbutton") { try { ButtonSetup.Set(a[1], exe); } catch (Exception) { Environment.ExitCode = 1; } return; }
+            if (press != null && ButtonPipe.Send(press)) return;      // the open CropScan does the scan
             SetProcessDPIAware(); Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) Ui.K = g.DpiX / 96f;
             Application.ThreadException += (s, e) => MessageBox.Show("Something went wrong, but your scans are untouched.\n\n" + e.Exception.Message, "CropScan");
             // First start under the new name: the old program must be closed, or its latest changes would be missed.
             while (!Directory.Exists(Path.Combine(DataRoot, "CropScan")) && System.Diagnostics.Process.GetProcessesByName("VibeScanner").Length > 0)
                 if (MessageBox.Show("CropScan is the new name for VibeScanner.\n\nClose VibeScanner first, then click Retry. Your work will carry over.", "CropScan", MessageBoxButtons.RetryCancel) == DialogResult.Cancel) return;
-            LastFile = Path.Combine(DataDir(), "last-folder.txt"); Application.Run(new MainForm(a.Length > 0 ? a[0] : null));
+            LastFile = Path.Combine(DataDir(), "last-folder.txt"); Application.Run(new MainForm(a.Length > 0 && press == null ? a[0] : null) { PressAtStart = press });
         }
     }
 }
