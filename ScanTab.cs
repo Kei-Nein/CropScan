@@ -43,7 +43,7 @@ namespace CropScan
         static void Choose(ComboBox c, string v) { int i = c.Items.Cast<object>().ToList().FindIndex(o => o.ToString() == v); if (i >= 0) c.SelectedIndex = i; else if (c.SelectedIndex < 0 && c.Items.Count > 0) c.SelectedIndex = 0; }
         TabPage BuildScan()
         {
-            scanPage = new TabPage("Scan") { BackColor = Ui.Back }; tray = new TrayView { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 10f) };
+            scanPage = new TabPage("1. Scan") { BackColor = Ui.Back }; tray = new TrayView { Dock = DockStyle.Fill, Font = new Font("Segoe UI", 10f) };
             sScanner = Pick(); sMode = Pick("Photo", "Document"); sSource = Pick("Flatbed"); sSize = Pick(Full, Drawn1); sColor = Pick("Color", "Grayscale", "Black & white"); sDpi = Pick("300 dpi", "600 dpi"); sRotate = Pick("None", "90° right", "180°", "90° left"); sFormat = Pick("JPEG", "PNG", "TIFF"); sSkew = new CheckBox { Text = "Correct skew", AutoSize = true, Margin = new Padding(Ui.S(4), Ui.S(8), 0, 0) };
             sBright = Slider(-100, 100, 0, 25); sContrast = Slider(-100, 100, 0, 25); sBright.Width = sContrast.Width = Ui.S(212); sBrightL = Lbl(""); sContrastL = Lbl(""); sDir = Lbl(""); sDir.MaximumSize = new Size(Ui.S(212), 0); sInfo = Lbl(""); sInfo.MaximumSize = new Size(Ui.S(330), 0); sInfo.ForeColor = Ui.Dim;
             var t = new TableLayoutPanel { ColumnCount = 2, AutoSize = true, Dock = DockStyle.Top, Padding = new Padding(Ui.S(4)) }; int n = 0; Action<Control, Control> row = (a, b) => { t.Controls.Add(a, 0, n); t.Controls.Add(b, 1, n++); };
@@ -148,10 +148,10 @@ namespace CropScan
             string dir = Path.GetDirectoryName(f); if (inDir == null || !string.Equals(Path.GetFullPath(inDir).TrimEnd('\\'), Path.GetFullPath(dir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) { OpenFolder(dir); ShowNew(scans.FirstOrDefault(x => string.Equals(x.Path, f, StringComparison.OrdinalIgnoreCase))); return; }
             if (scans.Any(x => string.Equals(x.Path, f, StringComparison.OrdinalIgnoreCase))) return; var s = new ScanItem { Path = f }; scans.Add(s); list.Items.Add(new ListViewItem(new[] { s.Name, "" })); Row(s); Queue(s, false); ShowNew(s);
         }
-        /// <summary>After a scan: show it on tab 1, where its crop squares appear, ready to fix or to scan the next one.</summary>
+        /// <summary>After a scan: show it on the auto crop tab, where its crop squares appear, ready to fix or to scan the next one.</summary>
         void ShowNew(ScanItem s)
         {
-            if (s == null) return; s.Fresh = true; newest = s; scanNext.Visible = true; drawBoxes.Checked = false; tabs.SelectedIndex = 0; int i = scans.IndexOf(s); list.Items[i].Selected = true; list.Items[i].EnsureVisible(); Status();
+            if (s == null) return; s.Fresh = true; newest = s; scanNext.Visible = true; drawBoxes.Checked = false; tabs.SelectedTab = autoPage; int i = scans.IndexOf(s); list.Items[i].Selected = true; list.Items[i].EnsureVisible(); Status();
         }
         void ScanNote()
         {

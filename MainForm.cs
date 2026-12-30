@@ -59,6 +59,7 @@ namespace CropScan
         static FlowLayoutPanel Flow(params Control[] c) { var f = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(Ui.S(4)) }; f.Controls.AddRange(c); return f; }
         TrackBar Slider(int min, int max, int v, int tick) { return new TrackBar { Minimum = min, Maximum = max, Value = v, TickFrequency = tick, Width = Ui.S(300), Height = Ui.S(36), AutoSize = false, BackColor = Ui.Back }; }
 
+        TabPage autoPage, tagPage;
         void Build()
         {
             var top = Flow(Btn("Open scans folder...", (s, e) => PickIn()), Btn("Scan...", (s, e) => { tabs.SelectedTab = scanPage; }), scanNext = Btn("Scan next", (s, e) => StartScan(false), true), Btn("Save photos to...", (s, e) => PickOut()), saveBtn = Btn("Save all photos", (s, e) => SaveAll(), true), Btn("Undo  (Ctrl+Z)", (s, e) => Undo()), autoSave = new CheckBox { Text = "Save my changes automatically", Checked = true, AutoSize = true, Margin = new Padding(Ui.S(8), Ui.S(8), 0, 0) });
@@ -66,7 +67,8 @@ namespace CropScan
             top.Controls.Add(bar); top.Controls.Add(status);
 
             tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(Ui.S(16), Ui.S(5)) };
-            var p1 = new TabPage("1. Scans (automatic)") { BackColor = Ui.Back }; tabs.TabPages.Add(p1); tabs.TabPages.Add(BuildTags()); tabs.TabPages.Add(BuildDupes()); tabs.TabPages.Add(BuildScan());
+            var p1 = autoPage = new TabPage("2. Auto crop and rotate") { BackColor = Ui.Back }; tagPage = BuildTags(); BuildDupes(); BuildScan();
+            tabs.TabPages.AddRange(new[] { scanPage, autoPage, tagPage, dupPage }); tabs.SelectedTab = autoPage;      // Scan comes first, but the program opens on the photos
 
             list = new ListView { Dock = DockStyle.Left, Width = Ui.S(230), View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false, BackColor = Ui.Panel, ForeColor = Ui.Text, BorderStyle = BorderStyle.None, HeaderStyle = ColumnHeaderStyle.Nonclickable };
             list.Columns.Add("Scan", Ui.S(140)); list.Columns.Add("Photos", Ui.S(66));
@@ -97,8 +99,8 @@ namespace CropScan
             side.Controls.Add(strip); side.Controls.Add(rot); side.Controls.Add(after); side.Controls.Add(set);
             p1.Controls.Add(canvas); p1.Controls.Add(canvasTools); p1.Controls.Add(hint); p1.Controls.Add(side); p1.Controls.Add(list);
 
-            tabs.Deselecting += (s, e) => { if (tabs.SelectedIndex == 1) { StoreFields(); CropMode(false); } };
-            tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedIndex == 2) ShowDupes(); else if (tabs.SelectedIndex == 1) { tagBox = null; FillTags(); if (tagWall.Current == null && tagWall.Items.Count > 0) tagWall.Go(0); } else if (cur != null) ShowScan(cur); };
+            tabs.Deselecting += (s, e) => { if (tabs.SelectedTab == tagPage) { StoreFields(); CropMode(false); } };
+            tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedTab == dupPage) ShowDupes(); else if (tabs.SelectedTab == tagPage) { tagBox = null; FillTags(); if (tagWall.Current == null && tagWall.Items.Count > 0) tagWall.Go(0); } else if (cur != null) ShowScan(cur); };
             Controls.Add(tabs); Controls.Add(top);
         }
 
@@ -141,7 +143,7 @@ namespace CropScan
             LoadProgress(); try { if (LastFile != null) File.WriteAllText(LastFile, Path.GetFullPath(dir)); } catch (Exception) { }
             list.BeginUpdate(); list.Items.Clear(); foreach (var s in scans) list.Items.Add(new ListViewItem(new[] { s.Name, "" })); list.EndUpdate();
             foreach (var s in scans) { Row(s); Queue(s, false); }
-            list.Items[0].Selected = true; if (tabs.SelectedIndex == 1) FillTags(); Status();
+            list.Items[0].Selected = true; if (tabs.SelectedTab == tagPage) FillTags(); Status();
         }
 
         public static string DataRoot = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
@@ -281,7 +283,7 @@ namespace CropScan
                             if (redo) { s.Boxes = r; s.Done = true; s.Edited = false; s.NeedsSave = true; changed = true; }
                             else for (int i = 0; i < s.Boxes.Count && i < r.Count; i++) s.Boxes[i].Thumb = r[i].Thumb;
                         }
-                        QueueFaces(s); if (pending == 0) Rematch(); Row(s); if (s == cur) ShowBoxes(); if (tabs.SelectedIndex == 1) FillTags();
+                        QueueFaces(s); if (pending == 0) Rematch(); Row(s); if (s == cur) ShowBoxes(); if (tabs.SelectedTab == tagPage) FillTags();
                     }
                     Status();
                 });
@@ -330,7 +332,7 @@ namespace CropScan
         }
         void OpenInReview(GridEntry g)
         {
-            if (g == null) return; tabs.SelectedIndex = 1; people.SelectedIndex = 0; FillTags();
+            if (g == null) return; tabs.SelectedTab = tagPage; people.SelectedIndex = 0; FillTags();
             int i = tagWall.Items.FindIndex(x => x.Box == g.Box); if (i >= 0) tagWall.Go(i);
         }
         void ClearBoxes()
@@ -344,7 +346,7 @@ namespace CropScan
         void Undo()
         {
             if (undo.Count == 0) return; var u = undo.Pop(); if (!scans.Contains(u.Item1)) return;
-            bool crop = cropping, draw = tagCrop.DrawMode; var from = drawFrom; int at = tabs.SelectedIndex == 1 && tagWall.Current != null && tagWall.Current.Scan == u.Item1 ? u.Item1.Boxes.IndexOf(tagWall.Current.Box) : -1;
+            bool crop = cropping, draw = tagCrop.DrawMode; var from = drawFrom; int at = tabs.SelectedTab == tagPage && tagWall.Current != null && tagWall.Current.Scan == u.Item1 ? u.Item1.Boxes.IndexOf(tagWall.Current.Box) : -1;
             if (linked.Contains(u) && undo.Count > 0 && linked.Contains(undo.Peek()))
             {
                 // A step over many scans: put them all back, then refresh the screen once.
@@ -353,7 +355,7 @@ namespace CropScan
             }
             // Bringing back a deleted photo: go to it.
             var had = u.Item1.Boxes; int back = u.Item2.Count > had.Count ? u.Item2.FindIndex(b => !had.Any(c => c.Cx == b.Cx && c.Cy == b.Cy && c.W == b.W && c.H == b.H)) : -1;
-            if (back >= 0 && tabs.SelectedIndex == 1 && !draw) at = back;
+            if (back >= 0 && tabs.SelectedTab == tagPage && !draw) at = back;
             u.Item1.Boxes = u.Item2; u.Item1.Edited = u.Item3 || back >= 0; Touch(u.Item1);
             foreach (var b in u.Item2) if (b.Thumb == null) { Queue(u.Item1, false); break; }
             if (at >= 0 && at < u.Item2.Count)
@@ -366,15 +368,15 @@ namespace CropScan
         }
         void Touch(ScanItem s)
         {
-            s.Version++; s.EditAt = DateTime.UtcNow; s.NeedsSave = true; changed = true; Row(s); if (bulk) { if (s.Boxes.Any(b => !b.FacesDone)) QueueFaces(s); return; } if (s == cur) ShowBoxes(); if (tabs.SelectedIndex == 1) { tagBox = null; FillTags(); } QueueFaces(s); UpdateDupes(); Status();
+            s.Version++; s.EditAt = DateTime.UtcNow; s.NeedsSave = true; changed = true; Row(s); if (bulk) { if (s.Boxes.Any(b => !b.FacesDone)) QueueFaces(s); return; } if (s == cur) ShowBoxes(); if (tabs.SelectedTab == tagPage) { tagBox = null; FillTags(); } QueueFaces(s); UpdateDupes(); Status();
         }
         void BoxChanged(ScanItem s, PhotoBox b)
         {
             if (s == null || b == null) return; b.NeedsCheck = false; b.FacesDone = false; s.Edited = true;
-            var c = tabs.SelectedIndex == 1 ? tagCrop : canvas; if (c.Image != null) b.Thumb = Cropper.Render(c.Image, c.ImgScale, b, 280, true);
+            var c = tabs.SelectedTab == tagPage ? tagCrop : canvas; if (c.Image != null) b.Thumb = Cropper.Render(c.Image, c.ImgScale, b, 280, true);
             Touch(s);
         }
-        GridEntry Active() { return tabs.SelectedIndex >= 2 ? null : tabs.SelectedIndex == 1 ? tagWall.Current : strip.Current; }
+        GridEntry Active() { return tabs.SelectedTab == dupPage || tabs.SelectedTab == scanPage ? null : tabs.SelectedTab == tagPage ? tagWall.Current : strip.Current; }
         void Turn(int q)
         {
             var g = Active(); if (g == null) { status.Text = "Click a photo first."; return; }
@@ -384,7 +386,7 @@ namespace CropScan
         }
         void Remove()
         {
-            var g = Active(); if (g == null) return; var w = tabs.SelectedIndex == 1 ? tagWall : null; int i = w != null ? w.Items.IndexOf(g) : -1;
+            var g = Active(); if (g == null) return; var w = tabs.SelectedTab == tagPage ? tagWall : null; int i = w != null ? w.Items.IndexOf(g) : -1;
             PushUndo(g.Scan); g.Scan.Boxes.Remove(g.Box); g.Scan.Edited = true; Touch(g.Scan); if (w != null && w.Items.Count > 0) w.Go(Math.Min(i, w.Items.Count - 1)); status.Text = "Photo deleted. Your scan is untouched, and Undo brings the photo back.";
         }
         void Ok()
@@ -400,7 +402,7 @@ namespace CropScan
             PushUndo(cur); Queue(cur, true);
         }
         bool bulk, tidying;
-        void Refresh1() { if (cur != null) ShowBoxes(); if (tabs.SelectedIndex == 1) { tagBox = null; FillTags(); } UpdateDupes(); Status(); }
+        void Refresh1() { if (cur != null) ShowBoxes(); if (tabs.SelectedTab == tagPage) { tagBox = null; FillTags(); } UpdateDupes(); Status(); }
         /// <summary>Trims borders and corner holders off every photo that is already cropped, as one step that Undo takes back.</summary>
         void TidyAll()
         {
@@ -530,10 +532,10 @@ namespace CropScan
 
         protected override bool ProcessCmdKey(ref Message m, Keys k)
         {
-            if (tabs.SelectedIndex == 1 && k == (Keys.Control | Keys.Z) && !(ActiveControl is TextBoxBase) && !(ActiveControl is ComboBox)) { Undo(); return true; }
-            if (tabs.SelectedIndex == 1 && k == Keys.Escape && cropping) { if (tagCrop.DrawMode) TagRedraw(false); else CropMode(false); return true; }
-            if (tabs.SelectedIndex == 1 && k == Keys.Delete && ActiveControl == tagWall) { Remove(); return true; }
-            if (tabs.SelectedIndex == 1 || tabs.SelectedTab == scanPage) return base.ProcessCmdKey(ref m, k);      // letters belong to the text boxes here
+            if (tabs.SelectedTab == tagPage && k == (Keys.Control | Keys.Z) && !(ActiveControl is TextBoxBase) && !(ActiveControl is ComboBox)) { Undo(); return true; }
+            if (tabs.SelectedTab == tagPage && k == Keys.Escape && cropping) { if (tagCrop.DrawMode) TagRedraw(false); else CropMode(false); return true; }
+            if (tabs.SelectedTab == tagPage && k == Keys.Delete && ActiveControl == tagWall) { Remove(); return true; }
+            if (tabs.SelectedTab == tagPage || tabs.SelectedTab == scanPage) return base.ProcessCmdKey(ref m, k);      // letters belong to the text boxes here
             if (k == (Keys.Control | Keys.Z)) { Undo(); return true; }
             if (!(ActiveControl is TrackBar) || k == Keys.Space)
             {

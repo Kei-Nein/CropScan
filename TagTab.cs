@@ -51,7 +51,7 @@ namespace CropScan
 
         TabPage BuildTags()
         {
-            var p = new TabPage("2. Review and tag photos") { BackColor = Ui.Back };
+            var p = new TabPage("3. Review and tag photos") { BackColor = Ui.Back };
             people = new ListBox { Dock = DockStyle.Left, Width = Ui.S(230), BackColor = Ui.Panel, ForeColor = Ui.Text, BorderStyle = BorderStyle.None, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed, ItemHeight = Ui.S(24) };
             people.DrawItem += (s, e) => { if (e.Index < 0) return; e.DrawBackground(); TextRenderer.DrawText(e.Graphics, people.Items[e.Index].ToString(), people.Font, e.Bounds, (e.State & DrawItemState.Selected) != 0 ? Color.White : Ui.Text, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis); };
             people.SelectedIndexChanged += (s, e) => { if (!filling) { FillTagWall(); if (tagWall.Items.Count > 0 && tagWall.Current == null) tagWall.Go(0); } };
@@ -139,7 +139,7 @@ namespace CropScan
         int Rematch()
         {
             var ch = Matcher.Run(scans.SelectMany(s => s.Boxes)); if (ch.Count > 0) { foreach (var s in scans) if (s.Boxes.Any(ch.Contains)) { s.NeedsSave = true; if (saving) s.Version++; s.EditAt = DateTime.UtcNow; } changed = true; }
-            if (tabs.SelectedIndex == 1) FillTags(); return ch.Count;
+            if (tabs.SelectedTab == tagPage) FillTags(); return ch.Count;
         }
 
         // ---------- showing ----------

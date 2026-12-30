@@ -21,7 +21,7 @@ namespace CropScan
 
         TabPage BuildDupes()
         {
-            dupPage = new TabPage("3. Duplicates found") { BackColor = Ui.Back }; dupInfo = Lbl(""); dupInfo.Margin = new Padding(Ui.S(8), Ui.S(10), 0, 0);
+            dupPage = new TabPage("4. Duplicates found") { BackColor = Ui.Back }; dupInfo = Lbl(""); dupInfo.Margin = new Padding(Ui.S(8), Ui.S(10), 0, 0);
             var top = Flow(dupPrev = Btn("< Previous set", (s, e) => StepDup(-1)), dupNext = Btn("Next set >", (s, e) => StepDup(1), true), dupNone = Btn("Keep them all: not duplicates", (s, e) => NotDupes()), dupInfo);
             dupGrid = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Ui.Back }; dupPage.Controls.Add(dupGrid); dupPage.Controls.Add(top); return dupPage;
         }
@@ -68,7 +68,7 @@ namespace CropScan
             var keep = dupAt < dupSets.Count ? dupSets[dupAt].Photos.Select(p => p.Box).ToList() : null; dupSets = FindSets();
             int same = dupGo != null ? dupSets.FindIndex(d => d.Photos.Any(p => p.Box == dupGo)) : keep == null ? -1 : dupSets.FindIndex(d => d.Photos.Any(p => keep.Contains(p.Box)));
             if (same >= 0) dupAt = same; dupGo = null; dupAt = Math.Max(0, Math.Min(dupAt, dupSets.Count - 1));
-            string t = "3. Duplicates found" + (dupSets.Count > 0 ? "  (" + dupSets.Count + ")" : ""); if (dupPage.Text != t) dupPage.Text = t; if (tabs.SelectedIndex == 2) Ui1(ShowDupes);
+            string t = "4. Duplicates found" + (dupSets.Count > 0 ? "  (" + dupSets.Count + ")" : ""); if (dupPage.Text != t) dupPage.Text = t; if (tabs.SelectedTab == dupPage) Ui1(ShowDupes);
         }
 
         // ---------- showing ----------
