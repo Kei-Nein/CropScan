@@ -30,7 +30,7 @@ namespace VibeCropper
 
         public MainForm(string startDir)
         {
-            Text = "VibeCropper"; BackColor = Ui.Back; ForeColor = Ui.Text; Font = new Font("Segoe UI", 9f); KeyPreview = true;
+            Text = "VibeCropper"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); BackColor = Ui.Back; ForeColor = Ui.Text; Font = new Font("Segoe UI", 9f); KeyPreview = true;
             ClientSize = new Size(Ui.S(1360), Ui.S(840)); MinimumSize = new Size(Ui.S(1000), Ui.S(640)); StartPosition = FormStartPosition.CenterScreen;
             Build();
             slide.Tick += (s, e) => { slide.Stop(); if (cur != null && !cur.Edited) Queue(cur, true); };
