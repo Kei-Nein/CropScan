@@ -10,7 +10,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 
-namespace VibeScanner
+namespace CropScan
 {
     public class ScannerInfo { public string Id, Name; public override string ToString() { return Name; } }
     /// <summary>What a scanner says it can do. Sizes in inches.</summary>

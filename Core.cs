@@ -12,7 +12,7 @@ using Windows.Media.FaceAnalysis;
 using WM = System.Windows.Media;
 using WI = System.Windows.Media.Imaging;
 
-namespace VibeScanner
+namespace CropScan
 {
     /// <summary>One photo on a scan. Position and size are in full-resolution scan pixels.</summary>
     public class PhotoBox

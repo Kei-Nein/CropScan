@@ -7,7 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace VibeScanner
+namespace CropScan
 {
     public class ScanItem
     {
@@ -30,7 +30,7 @@ namespace VibeScanner
 
         public MainForm(string startDir)
         {
-            Text = "VibeScanner"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); BackColor = Ui.Back; ForeColor = Ui.Text; Font = new Font("Segoe UI", 9f); KeyPreview = true;
+            Text = "CropScan"; Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); BackColor = Ui.Back; ForeColor = Ui.Text; Font = new Font("Segoe UI", 9f); KeyPreview = true;
             ClientSize = new Size(Ui.S(1360), Ui.S(840)); MinimumSize = new Size(Ui.S(1000), Ui.S(640)); StartPosition = FormStartPosition.CenterScreen;
             Build();
             slide.Tick += (s, e) => { slide.Stop(); if (cur != null && !cur.Edited) Queue(cur, true); };
@@ -144,10 +144,10 @@ namespace VibeScanner
         }
 
         public static string DataRoot = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        /// <summary>Where progress and settings are kept. The program used to be called VibeCropper; what it stored is copied over once and left in place.</summary>
+        /// <summary>Where progress and settings are kept. The program used to be called VibeCropper, then VibeScanner; what it stored is copied over once and left in place.</summary>
         static string DataDir()
         {
-            string d = Path.Combine(DataRoot, "VibeScanner"), old = Path.Combine(DataRoot, "VibeCropper"), t = d + ".new"; if (Directory.Exists(d)) return d;
+            string d = Path.Combine(DataRoot, "CropScan"), old = Path.Combine(DataRoot, "VibeScanner"), t = d + ".new"; if (Directory.Exists(d)) return d; if (!Directory.Exists(old)) old = Path.Combine(DataRoot, "VibeCropper");
             if (Directory.Exists(old))
             {
                 try { if (Directory.Exists(t)) Directory.Delete(t, true); Directory.CreateDirectory(t); foreach (var f in Directory.GetFiles(old, "*.txt")) { string n = Path.Combine(t, Path.GetFileName(f)); File.Copy(f, n); File.SetLastWriteTimeUtc(n, File.GetLastWriteTimeUtc(f)); } Directory.Move(t, d); return d; }
@@ -187,7 +187,7 @@ namespace VibeScanner
         static float[] Unpack(string s) { if (s == "") return null; var b = Convert.FromBase64String(s); var p = new float[b.Length / 4]; Buffer.BlockCopy(b, 0, p, 0, b.Length); return p; }
         void SaveProgress()
         {
-            if (inDir == null) return; var I = CultureInfo.InvariantCulture; var l = new List<string> { "VibeScanner 1", "OUT\t" + outDir, "SET\t" + split.Value + "\t" + trim.Value + "\t" + (showFaces.Checked ? "1" : "0") + "\t" + (trimWhite.Checked ? "1" : "0") };
+            if (inDir == null) return; var I = CultureInfo.InvariantCulture; var l = new List<string> { "CropScan 1", "OUT\t" + outDir, "SET\t" + split.Value + "\t" + trim.Value + "\t" + (showFaces.Checked ? "1" : "0") + "\t" + (trimWhite.Checked ? "1" : "0") };
             foreach (var s in scans.Where(x => x.Done))
             {
                 l.Add("SCAN\t" + Path.GetFileName(s.Path) + "\t" + (s.Edited ? 1 : 0) + "\t" + (s.NeedsSave ? 1 : 0));
@@ -550,7 +550,10 @@ namespace VibeScanner
         {
             SetProcessDPIAware(); Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             using (var g = Graphics.FromHwnd(IntPtr.Zero)) Ui.K = g.DpiX / 96f;
-            Application.ThreadException += (s, e) => MessageBox.Show("Something went wrong, but your scans are untouched.\n\n" + e.Exception.Message, "VibeScanner");
+            Application.ThreadException += (s, e) => MessageBox.Show("Something went wrong, but your scans are untouched.\n\n" + e.Exception.Message, "CropScan");
+            // First start under the new name: the old program must be closed, or its latest changes would be missed.
+            while (!Directory.Exists(Path.Combine(DataRoot, "CropScan")) && System.Diagnostics.Process.GetProcessesByName("VibeScanner").Length > 0)
+                if (MessageBox.Show("CropScan is the new name for VibeScanner.\n\nClose VibeScanner first, then click Retry. Your work will carry over.", "CropScan", MessageBoxButtons.RetryCancel) == DialogResult.Cancel) return;
             LastFile = Path.Combine(DataDir(), "last-folder.txt"); Application.Run(new MainForm(a.Length > 0 ? a[0] : null));
         }
     }

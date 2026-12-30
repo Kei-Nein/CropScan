@@ -7,7 +7,7 @@ using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace VibeScanner
+namespace CropScan
 {
     /// <summary>The scanner's glass: shows the preview and the area that will be scanned. Drag to choose an area.</summary>
     public class TrayView : Control
@@ -114,7 +114,7 @@ namespace VibeScanner
             var d = sScanner.SelectedItem as ScannerInfo; if (d == null || scanning) return; var s = ScanNow(preview); if (!preview && Pixels() > 320e6) return; string dir = SaveDir(); bool doc = DocMode, ask = !capsOk; SaveScanSet(); Busy(true, preview ? "Previewing..." : "Scanning...");
             WiaScanners.Run(() =>
             {
-                string err = null; var made = new List<string>(); Bitmap show = null; ScannerCaps fresh = null; string tmp = Path.Combine(Path.GetTempPath(), "VibeScanner-scan"); var raw = new List<string>();
+                string err = null; var made = new List<string>(); Bitmap show = null; ScannerCaps fresh = null; string tmp = Path.Combine(Path.GetTempPath(), "CropScan-scan"); var raw = new List<string>();
                 try
                 {
                     Directory.CreateDirectory(tmp); if (ask) fresh = Scanners.Caps(d.Id); raw = Scanners.Scan(d.Id, s, tmp);

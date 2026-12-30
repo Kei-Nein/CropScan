@@ -1,11 +1,11 @@
-# VibeScanner
+# CropScan
 
 A Windows program that cuts scanned pages into separate photos, turns them the right way up, and lets you tag who is in them.
 
 ## Download
 
-1. [Download VibeScanner](https://github.com/Kei-Nein/VibeScanner/archive/refs/heads/main.zip) (a zip of about 36 MB).
-2. Extract the whole zip and run `VibeScanner.exe`. Keep the `models` folder next to it.
+1. [Download CropScan](https://github.com/Kei-Nein/CropScan/archive/refs/heads/main.zip) (a zip of about 36 MB).
+2. Extract the whole zip and run `CropScan.exe`. Keep the `models` folder next to it.
 
 It needs 64-bit Windows 10 or 11, and there is nothing to install. The program isn't code-signed, so Windows may warn you the first time you run it.
 
@@ -20,7 +20,7 @@ It needs 64-bit Windows 10 or 11, and there is nothing to install. The program i
 - **Face matching.** Name a face once and strong matches in other photos get the name. Less certain matches wait for your yes or no.
 - **Tags.** Add people, a place, a year or date, and notes. Reviewing, cropping and tagging all happen in one tab. They are written into the JPEG files as standard XMP and EXIF metadata.
 
-VibeScanner opens the last scans folder when it starts. Everything runs on your PC. The program doesn't upload your photos, and it never changes the original scans.
+CropScan opens the last scans folder when it starts. Everything runs on your PC. The program doesn't upload your photos, and it never changes the original scans.
 
 ## Known limits
 
@@ -39,6 +39,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1
 
 ## Licence
 
-VibeScanner is open source under the [MIT licence](LICENSE). The two face models in `models` come from the [OpenCV Zoo](https://github.com/opencv/opencv_zoo) and keep their own licences: YuNet (face detection) is [MIT](models/LICENSE-YuNet-MIT.txt) and SFace (face recognition) is [Apache 2.0](models/LICENSE-SFace-Apache-2.0.txt).
+CropScan is open source under the [MIT licence](LICENSE). The two face models in `models` come from the [OpenCV Zoo](https://github.com/opencv/opencv_zoo) and keep their own licences: YuNet (face detection) is [MIT](models/LICENSE-YuNet-MIT.txt) and SFace (face recognition) is [Apache 2.0](models/LICENSE-SFace-Apache-2.0.txt).
 
 Written with [Claude Code](https://claude.com/claude-code).

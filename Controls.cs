@@ -5,7 +5,7 @@ using System.Drawing.Drawing2D;
 using System.Linq;
 using System.Windows.Forms;
 
-namespace VibeScanner
+namespace CropScan
 {
     static class Ui
     {

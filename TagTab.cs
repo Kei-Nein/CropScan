@@ -6,7 +6,7 @@ using System.Linq;
 using System.Threading;
 using System.Windows.Forms;
 
-namespace VibeScanner
+namespace CropScan
 {
     /// <summary>Shows a finished photo with its faces outlined; click a face to pick it, drag to mark one the program missed.</summary>
     public class FaceView : Control

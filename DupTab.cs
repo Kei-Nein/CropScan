@@ -7,7 +7,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
-namespace VibeScanner
+namespace CropScan
 {
     /// <summary>The "Duplicates found" tab: sets of matching photos, side by side.</summary>
     public partial class MainForm

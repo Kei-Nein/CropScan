@@ -5,7 +5,7 @@ using System.Drawing.Imaging;
 using System.Linq;
 using System.Runtime.InteropServices;
 
-namespace VibeScanner
+namespace CropScan
 {
     /// <summary>Trims white print borders, and the little corner holders used in albums, off a photo's box.</summary>
     public static class Borders
