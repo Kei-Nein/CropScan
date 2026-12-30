@@ -134,7 +134,7 @@ namespace VibeCropper
             }
             drag = h; if (Selected != null) orig = Copy(Selected);
         }
-        public static PhotoBox Copy(PhotoBox b) { return new PhotoBox { Cx = b.Cx, Cy = b.Cy, W = b.W, H = b.H, Angle = b.Angle, Turns = b.Turns, NeedsCheck = b.NeedsCheck, Thumb = b.Thumb, Faces = b.Faces.Select(f => f.Copy()).ToList(), FacesDone = b.FacesDone, Dropped = b.Dropped.ToList(), People = b.People, Place = b.Place, Year = b.Year, Notes = b.Notes }; }
+        public static PhotoBox Copy(PhotoBox b) { return new PhotoBox { Cx = b.Cx, Cy = b.Cy, W = b.W, H = b.H, Angle = b.Angle, Turns = b.Turns, NeedsCheck = b.NeedsCheck, Thumb = b.Thumb, Faces = b.Faces.Select(f => f.Copy()).ToList(), FacesDone = b.FacesDone, Dropped = b.Dropped.ToList(), Sig = b.Sig, SigOf = b.SigOf, NotDup = b.NotDup.ToList(), People = b.People, Place = b.Place, Year = b.Year, Notes = b.Notes }; }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {

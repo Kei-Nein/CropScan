@@ -23,6 +23,7 @@ namespace VibeCropper
         public bool NeedsCheck;   // the program was not sure about this one
         public Bitmap Thumb;
         public List<Face> Faces = new List<Face>(); public bool FacesDone; public List<PointF> Dropped = new List<PointF>();   // Dropped: places you said are not a face
+        public Sig Sig; public Bitmap SigOf; public List<string> NotDup = new List<string>();   // NotDup: photos you said are not a duplicate of this one
         public string People = "", Place = "", Year = "", Notes = "";
 
         public PointF[] Corners()

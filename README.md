@@ -14,6 +14,7 @@ It needs 64-bit Windows 10 or 11, and there is nothing to install. The program i
 - **Automatic cropping.** Finds each photo on a scan, straightens it and saves it as its own file. Sliders control how much it splits and trims.
 - **Automatic rotation.** Uses faces to work out which way is up. Photos without a clear face stay as scanned and are marked for checking.
 - **Manual fixes.** Rotate in 90° steps, straighten, redraw a crop, or drag several boxes on one scan to save each as its own photo. Delete photos you don't want; the original scan stays.
+- **Duplicates.** Finds photos scanned more than once, even sideways or upside down, and shows them side by side so you can choose which to keep. Nothing is deleted automatically.
 - **Face matching.** Name a face once and strong matches in other photos get the name. Less certain matches wait for your yes or no.
 - **Tags.** Add people, a place, a year or date, and notes. Reviewing, cropping and tagging all happen in one tab. They are written into the JPEG files as standard XMP and EXIF metadata.
 
