@@ -1,0 +1,505 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace VibeCropper
+{
+    public class ScanItem
+    {
+        public string Path, Error; public bool Done, Edited, NeedsSave = true, Busy;
+        public DateTime EditAt; public int Version;                                 // bumped on every change so late results are ignored
+        public List<PhotoBox> Boxes = new List<PhotoBox>();
+        public List<string> Saved = new List<string>();     // files this program wrote for the scan
+        public string Name { get { return System.IO.Path.GetFileNameWithoutExtension(Path); } }
+    }
+
+    public partial class MainForm : Form
+    {
+        readonly List<ScanItem> scans = new List<ScanItem>();
+        readonly LinkedList<Action<Uprighter>> jobs = new LinkedList<Action<Uprighter>>();
+        readonly Stack<Tuple<ScanItem, List<PhotoBox>, bool>> undo = new Stack<Tuple<ScanItem, List<PhotoBox>, bool>>();
+        string inDir, outDir; ScanItem cur; int pending, total; volatile bool closing, stopSave; bool saving, quiet, saveAllNext, closeNext, loading, changed;
+
+        TabControl tabs; ListView list; ScanCanvas canvas, editor; PhotoGrid strip, wall; TrackBar split, trim, tilt; Label splitL, trimL, tiltL, status, photoInfo; ProgressBar bar;
+        CheckBox onlyCheck, autoSave, drawBoxes; Button redraw; Button saveBtn; PictureBox result; readonly System.Windows.Forms.Timer slide = new System.Windows.Forms.Timer { Interval = 250 }, auto = new System.Windows.Forms.Timer { Interval = 2000 };
+
+        public MainForm(string startDir)
+        {
+            Text = "VibeCropper"; BackColor = Ui.Back; ForeColor = Ui.Text; Font = new Font("Segoe UI", 9f); KeyPreview = true;
+            ClientSize = new Size(Ui.S(1360), Ui.S(840)); MinimumSize = new Size(Ui.S(1000), Ui.S(640)); StartPosition = FormStartPosition.CenterScreen;
+            Build();
+            slide.Tick += (s, e) => { slide.Stop(); if (cur != null && !cur.Edited) Queue(cur, true); };
+            auto.Tick += (s, e) => { if (changed) SaveProgress(); AutoSave(false); }; auto.Start();
+            int workers = Math.Max(1, Math.Min(6, Environment.ProcessorCount / 2));
+            for (int i = 0; i < workers; i++) new Thread(Work) { IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start();
+            StartFaces();
+            Shown += (s, e) => { if (startDir != null && Directory.Exists(startDir)) OpenFolder(startDir); };
+            FormClosing += (s, e) =>
+            {
+                StoreFields(); if (!saving) AutoSave(true);
+                if (saving && quiet) { e.Cancel = true; closeNext = true; Enabled = false; status.Text = "Saving your last changes, then closing..."; return; }
+                if (saving && MessageBox.Show(this, "Photos are still being saved. Close anyway?", Text, MessageBoxButtons.YesNo) == DialogResult.No) { e.Cancel = true; return; }
+                closing = true; stopSave = true; if (changed) SaveProgress();
+            };
+        }
+
+        // ---------- layout ----------
+        Button Btn(string t, EventHandler h, bool main = false)
+        {
+            var b = new Button { Text = t, AutoSize = true, FlatStyle = FlatStyle.Flat, BackColor = main ? Ui.Accent : Ui.Panel, ForeColor = main ? Color.White : Ui.Text, Margin = new Padding(Ui.S(3)), Padding = new Padding(Ui.S(5), Ui.S(2), Ui.S(5), Ui.S(2)), UseVisualStyleBackColor = false };
+            b.FlatAppearance.BorderColor = Color.FromArgb(80, 82, 88); b.Click += h; return b;
+        }
+        static Label Lbl(string t) { return new Label { Text = t, AutoSize = true, Margin = new Padding(Ui.S(4), Ui.S(8), Ui.S(4), 0) }; }
+        static FlowLayoutPanel Flow(params Control[] c) { var f = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(Ui.S(4)) }; f.Controls.AddRange(c); return f; }
+        TrackBar Slider(int min, int max, int v, int tick) { return new TrackBar { Minimum = min, Maximum = max, Value = v, TickFrequency = tick, Width = Ui.S(300), Height = Ui.S(36), AutoSize = false, BackColor = Ui.Back }; }
+
+        void Build()
+        {
+            var top = Flow(Btn("Open scans folder...", (s, e) => PickIn()), Btn("Save photos to...", (s, e) => PickOut()), saveBtn = Btn("Save all photos", (s, e) => SaveAll(), true), Btn("Undo  (Ctrl+Z)", (s, e) => Undo()), autoSave = new CheckBox { Text = "Save my changes automatically", Checked = true, AutoSize = true, Margin = new Padding(Ui.S(8), Ui.S(8), 0, 0) });
+            bar = new ProgressBar { Width = Ui.S(200), Height = Ui.S(20), Margin = new Padding(Ui.S(14), Ui.S(9), Ui.S(4), 0), Visible = false }; status = Lbl("Open the folder with your scans to begin."); status.Margin = new Padding(Ui.S(8), Ui.S(10), 0, 0);
+            top.Controls.Add(bar); top.Controls.Add(status);
+
+            tabs = new TabControl { Dock = DockStyle.Fill, Padding = new Point(Ui.S(16), Ui.S(5)) };
+            var p1 = new TabPage("1. Scans (automatic)") { BackColor = Ui.Back }; var p2 = new TabPage("2. Review and fix photos") { BackColor = Ui.Back }; tabs.TabPages.Add(p1); tabs.TabPages.Add(p2); tabs.TabPages.Add(BuildTags());
+
+            list = new ListView { Dock = DockStyle.Left, Width = Ui.S(230), View = View.Details, FullRowSelect = true, HideSelection = false, MultiSelect = false, BackColor = Ui.Panel, ForeColor = Ui.Text, BorderStyle = BorderStyle.None, HeaderStyle = ColumnHeaderStyle.Nonclickable };
+            list.Columns.Add("Scan", Ui.S(140)); list.Columns.Add("Photos", Ui.S(66));
+            list.SelectedIndexChanged += (s, e) => { if (list.SelectedIndices.Count > 0) ShowScan(scans[list.SelectedIndices[0]]); };
+
+            canvas = new ScanCanvas { Dock = DockStyle.Fill, Message = "Open the folder with your scans to begin." };
+            var hint = new Label { Dock = DockStyle.Bottom, AutoSize = false, Height = Ui.S(24), ForeColor = Ui.Dim, TextAlign = ContentAlignment.MiddleCenter, Text = "Before: drag an outline to fix it. Drag on an empty area to add a photo. Orange = worth checking." };
+            drawBoxes = new CheckBox { Text = "Draw boxes: every drag adds a photo", AutoSize = true, Margin = new Padding(Ui.S(6), Ui.S(8), Ui.S(8), 0) }; drawBoxes.CheckedChanged += (s, e) => canvas.DrawMode = drawBoxes.Checked;
+            var canvasTools = Flow(drawBoxes, Btn("Clear all boxes on this scan", (s, e) => ClearBoxes()));
+            canvas.SelectionChanged += () => { var it = strip.Items.FirstOrDefault(i => i.Box == canvas.Selected); strip.Current = it; strip.Invalidate(); };
+            canvas.BeforeEdit += () => PushUndo(cur); canvas.EditFinished += () => BoxChanged(cur, canvas.Selected);
+
+            split = Slider(0, 100, 50, 10); trim = Slider(0, 100, 50, 10); splitL = Lbl(""); trimL = Lbl("");
+            EventHandler sl = (s, e) =>
+            {
+                SliderText();
+                if (cur != null && cur.Edited) { status.Text = "You fixed this scan by hand, so the sliders leave it alone. Use \"Detect this scan again\" to start it over."; return; }
+                slide.Stop(); slide.Start();
+            };
+            split.ValueChanged += sl; trim.ValueChanged += sl; SliderText();
+            var side = new Panel { Dock = DockStyle.Right, Width = Ui.S(336), Padding = new Padding(Ui.S(4)) };
+            var set = Flow(splitL, split, trimL, trim, Btn("Detect this scan again", (s, e) => Redetect()), Btn("Use for all scans", (s, e) => ApplyAll()), Btn("Reset", (s, e) => { split.Value = 50; trim.Value = 50; }));
+            strip = new PhotoGrid { Dock = DockStyle.Fill, Cell = 152, Empty = "Cropped photos appear here." };
+            strip.CurrentChanged += () => { canvas.Selected = strip.Current == null ? null : strip.Current.Box; canvas.Invalidate(); };
+            strip.Opened += () => OpenInReview(strip.Current); strip.RotateClicked += () => Turn(1);
+            var rot = Flow(Btn("Rotate 90°", (s, e) => Turn(1), true), Btn("Edit crop", (s, e) => { if (strip.Current == null) { status.Text = "Click a photo first."; return; } OpenInReview(strip.Current); }), Btn("Delete", (s, e) => Remove())); rot.Dock = DockStyle.Bottom;
+            var after = new Label { Dock = DockStyle.Top, Height = Ui.S(24), Text = "  After (double-click a photo to edit it)", ForeColor = Ui.Dim, TextAlign = ContentAlignment.MiddleLeft };
+            side.Controls.Add(strip); side.Controls.Add(rot); side.Controls.Add(after); side.Controls.Add(set);
+            p1.Controls.Add(canvas); p1.Controls.Add(canvasTools); p1.Controls.Add(hint); p1.Controls.Add(side); p1.Controls.Add(list);
+
+            // review tab
+            wall = new PhotoGrid { Dock = DockStyle.Fill, Empty = "No photos to show yet." }; wall.CurrentChanged += ShowPhoto; wall.Opened += () => editor.Focus(); wall.RotateClicked += () => Turn(1);
+            onlyCheck = new CheckBox { Text = "Only show photos worth checking (orange dot)", AutoSize = true, Margin = new Padding(Ui.S(6), Ui.S(7), 0, 0) }; onlyCheck.CheckedChanged += (s, e) => FillWall();
+            var wallTop = Flow(onlyCheck);
+            var ed = new Panel { Dock = DockStyle.Right, Width = Ui.S(620) };
+            editor = new ScanCanvas { Dock = DockStyle.Fill, ReplaceOnDraw = true, Focused1 = true, Message = "Click a photo on the left to crop or rotate it." };
+            editor.BeforeEdit += () => PushUndo(wall.Current.Scan); editor.Edited += DrawResult; editor.EditFinished += () => { Redraw(false); BoxChanged(wall.Current.Scan, editor.Selected); editor.FitView(); SyncTilt(); };
+            result = new PictureBox { Dock = DockStyle.Bottom, Height = Ui.S(270), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Ui.Panel };
+            tilt = Slider(-150, 150, 0, 50); tilt.Width = Ui.S(260); tiltL = Lbl("Straighten 0.0°"); bool tilting = false;
+            tilt.MouseDown += (s, e) => { if (wall.Current != null) { PushUndo(wall.Current.Scan); tilting = true; } };
+            tilt.ValueChanged += (s, e) =>
+            {
+                tiltL.Text = "Straighten " + (tilt.Value / 10.0).ToString("0.0") + "°"; if (loading || wall.Current == null) return;
+                if (!tilting) PushUndo(wall.Current.Scan);
+                wall.Current.Box.Angle = -tilt.Value / 10.0; editor.Invalidate(); DrawResult(); if (!tilting) BoxChanged(wall.Current.Scan, wall.Current.Box);
+            };
+            tilt.MouseUp += (s, e) => { if (tilting && wall.Current != null) BoxChanged(wall.Current.Scan, wall.Current.Box); tilting = false; };
+            photoInfo = Lbl("");
+            var tools = Flow(Btn("< Previous", (s, e) => wall.Step(-1)), Btn("Next >", (s, e) => wall.Step(1)), redraw = Btn("Edit crop: draw a new box", (s, e) => Redraw(!editor.DrawMode)), Btn("Rotate 90° left  (L)", (s, e) => Turn(3)), Btn("Rotate 90°  (R)", (s, e) => Turn(1)), Btn("Upside down  (U)", (s, e) => Turn(2)), Btn("Delete  (Del)", (s, e) => Remove()), Btn("Looks good, next  (Space)", (s, e) => Ok(), true), tiltL, tilt);
+            tools.Dock = DockStyle.Bottom;
+            var edHint = new Label { Dock = DockStyle.Top, Height = Ui.S(26), ForeColor = Ui.Dim, TextAlign = ContentAlignment.MiddleCenter, Text = "Drag the white squares to crop, drag inside to move, drag the blue dot to tilt" };
+            var resHint = new Label { Dock = DockStyle.Bottom, Height = Ui.S(22), ForeColor = Ui.Dim, TextAlign = ContentAlignment.MiddleCenter, Text = "Finished photo" };
+            ed.Controls.Add(editor); ed.Controls.Add(edHint); ed.Controls.Add(tools); ed.Controls.Add(resHint); ed.Controls.Add(result);
+            p2.Controls.Add(wall); p2.Controls.Add(wallTop); p2.Controls.Add(ed);
+            tabs.Deselecting += (s, e) => { if (tabs.SelectedIndex == 2) StoreFields(); };
+            tabs.SelectedIndexChanged += (s, e) => { if (tabs.SelectedIndex == 2) { FillTags(); if (tagWall.Current == null && tagWall.Items.Count > 0) tagWall.Go(0); } else if (tabs.SelectedIndex == 1) FillWall(); else if (cur != null) ShowScan(cur); };
+            Controls.Add(tabs); Controls.Add(top);
+        }
+
+        void SliderText()
+        {
+            splitL.Text = "Photo splitting: " + (split.Value < 40 ? "fewer, larger photos" : split.Value > 60 ? "more, smaller photos" : "normal") + " (" + split.Value + ")";
+            trimL.Text = "Edge trimming: " + (trim.Value < 30 ? "leave a margin" : trim.Value > 60 ? "crop tighter" : "normal") + " (" + trim.Value + ")";
+        }
+
+        // ---------- folders and progress file ----------
+        void PickIn()
+        {
+            using (var d = new FolderBrowserDialog { Description = "Choose the folder with your scans", SelectedPath = inDir ?? Environment.GetFolderPath(Environment.SpecialFolder.MyPictures) })
+                if (d.ShowDialog(this) == DialogResult.OK) OpenFolder(d.SelectedPath);
+        }
+        void PickOut()
+        {
+            if (saving) return;
+            using (var d = new FolderBrowserDialog { Description = "Choose where the cropped photos are saved", SelectedPath = outDir ?? "" })
+                if (d.ShowDialog(this) == DialogResult.OK)
+                {
+                    if (inDir != null && string.Equals(Path.GetFullPath(d.SelectedPath).TrimEnd('\\'), Path.GetFullPath(inDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) { MessageBox.Show(this, "Pick a different folder from the scans, so the two don't get mixed up.", Text); return; }
+                    outDir = d.SelectedPath; foreach (var s in scans) { s.Saved.Clear(); s.NeedsSave = true; }
+                    changed = true; Status();
+                }
+        }
+
+        void OpenFolder(string dir)
+        {
+            if (saving) return;
+            if (changed) SaveProgress();
+            string[] ext = { ".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp" }; string[] files;
+            try { files = Directory.GetFiles(dir).Where(f => ext.Contains(Path.GetExtension(f).ToLowerInvariant())).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToArray(); }
+            catch (Exception ex) { MessageBox.Show(this, "That folder can't be read.\n\n" + ex.Message, Text); return; }
+            if (files.Length == 0) { MessageBox.Show(this, "No pictures were found in that folder.", Text); return; }
+            StoreFields(); lock (faceQ) { faceQ.Clear(); facesLeft = 0; } tagWall.Current = null; tagBox = null;
+            lock (jobs) jobs.Clear(); pending = 0; total = 0; undo.Clear(); cur = null; canvas.Image = null; editor.Image = null; editor.Selected = null; wall.Current = null;
+            inDir = dir; var parent = Directory.GetParent(dir); outDir = Path.Combine(parent == null ? dir : parent.FullName, "Cropped photos");
+            scans.Clear(); foreach (var f in files) scans.Add(new ScanItem { Path = f });
+            LoadProgress();
+            list.BeginUpdate(); list.Items.Clear(); foreach (var s in scans) list.Items.Add(new ListViewItem(new[] { s.Name, "" })); list.EndUpdate();
+            foreach (var s in scans) { Row(s); Queue(s, false); }
+            list.Items[0].Selected = true; FillWall(); Status();
+        }
+
+        // Progress lives in the user's app data, keyed by scan folder, so nothing is added to the photo folders.
+        string ProgressFile()
+        {
+            string d = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VibeCropper"); Directory.CreateDirectory(d);
+            uint h = 2166136261; foreach (char c in Path.GetFullPath(inDir).TrimEnd('\\').ToLowerInvariant()) h = unchecked((h ^ c) * 16777619);
+            return Path.Combine(d, new DirectoryInfo(inDir).Name.Replace(":", "").Replace("\\", "") + "-" + h.ToString("x8") + ".txt");
+        }
+        static string E(string s) { return Uri.EscapeDataString(s ?? ""); }
+        static string D(string s) { return Uri.UnescapeDataString(s); }
+        static string Pack(float[] p) { if (p == null) return ""; var b = new byte[p.Length * 4]; Buffer.BlockCopy(p, 0, b, 0, b.Length); return Convert.ToBase64String(b); }
+        static float[] Unpack(string s) { if (s == "") return null; var b = Convert.FromBase64String(s); var p = new float[b.Length / 4]; Buffer.BlockCopy(b, 0, p, 0, b.Length); return p; }
+        void SaveProgress()
+        {
+            if (inDir == null) return; var I = CultureInfo.InvariantCulture; var l = new List<string> { "VibeCropper 1", "OUT\t" + outDir, "SET\t" + split.Value + "\t" + trim.Value };
+            foreach (var s in scans.Where(x => x.Done))
+            {
+                l.Add("SCAN\t" + Path.GetFileName(s.Path) + "\t" + (s.Edited ? 1 : 0) + "\t" + (s.NeedsSave ? 1 : 0));
+                foreach (var b in s.Boxes)
+                {
+                    l.Add(string.Join("\t", "BOX", b.Cx.ToString("R", I), b.Cy.ToString("R", I), b.W.ToString("R", I), b.H.ToString("R", I), b.Angle.ToString("R", I), b.Turns.ToString(I), b.NeedsCheck ? "1" : "0", b.FacesDone ? "1" : "0", E(b.People), E(b.Place), E(b.Year), E(b.Notes), string.Join(";", b.Dropped.Select(d => d.X.ToString("R", I) + ":" + d.Y.ToString("R", I)))));
+                    foreach (var f in b.Faces) l.Add(string.Join("\t", "FACE", f.X.ToString("R", I), f.Y.ToString("R", I), f.Size.ToString("R", I), E(f.Name), f.Auto ? "1" : "0", string.Join(";", f.No.Select(E)), Pack(f.Print)));
+                }
+                foreach (var f in s.Saved) l.Add("FILE\t" + f);
+            }
+            try { string f = ProgressFile(), t = f + ".tmp"; File.WriteAllLines(t, l); File.Copy(t, f, true); File.Delete(t); changed = false; }
+            catch (Exception ex) { status.Text = "Progress could not be stored: " + ex.Message; }
+        }
+        void LoadProgress()
+        {
+            try
+            {
+                string f = ProgressFile(); if (!File.Exists(f)) return; var I = CultureInfo.InvariantCulture; ScanItem s = null; var map = scans.ToDictionary(x => Path.GetFileName(x.Path), StringComparer.OrdinalIgnoreCase);
+                loading = true;
+                foreach (var line in File.ReadAllLines(f))
+                {
+                    var p = line.Split('\t');
+                    if (p[0] == "OUT") outDir = p[1];
+                    else if (p[0] == "SET") { split.Value = int.Parse(p[1]); trim.Value = int.Parse(p[2]); }
+                    else if (p[0] == "SCAN") { if (map.TryGetValue(p[1], out s)) { s.Done = true; s.Edited = p[2] == "1"; s.NeedsSave = p[3] == "1"; } }
+                    else if (p[0] == "BOX" && s != null)
+                    {
+                        var b = new PhotoBox { Cx = double.Parse(p[1], I), Cy = double.Parse(p[2], I), W = double.Parse(p[3], I), H = double.Parse(p[4], I), Angle = double.Parse(p[5], I), Turns = int.Parse(p[6]), NeedsCheck = p[7] == "1" }; s.Boxes.Add(b);
+                        if (p.Length > 13) { b.FacesDone = p[8] == "1"; b.People = D(p[9]); b.Place = D(p[10]); b.Year = D(p[11]); b.Notes = D(p[12]); foreach (var d in p[13].Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)) { var q = d.Split(':'); b.Dropped.Add(new PointF(float.Parse(q[0], I), float.Parse(q[1], I))); } }
+                    }
+                    else if (p[0] == "FACE" && s != null && s.Boxes.Count > 0)
+                    {
+                        var fc = new Face { X = double.Parse(p[1], I), Y = double.Parse(p[2], I), Size = double.Parse(p[3], I), Name = p[4] == "" ? null : D(p[4]), Auto = p[5] == "1", Print = Unpack(p[7]) };
+                        foreach (var n in p[6].Split(new[] { ';' }, StringSplitOptions.RemoveEmptyEntries)) fc.No.Add(D(n)); s.Boxes[s.Boxes.Count - 1].Faces.Add(fc);
+                    }
+                    else if (p[0] == "FILE" && s != null) s.Saved.Add(p[1]);
+                }
+            }
+            catch (Exception) { foreach (var s in scans) { s.Done = false; s.Edited = false; s.Boxes.Clear(); s.Saved.Clear(); s.NeedsSave = true; } status.Text = "Earlier progress could not be read, so the scans are being processed again."; }
+            finally { loading = false; slide.Stop(); }
+        }
+
+        // ---------- background work ----------
+        void Work()
+        {
+            Uprighter up = null;
+            while (!closing)
+            {
+                Action<Uprighter> j = null;
+                lock (jobs) { if (jobs.Count > 0) { j = jobs.First.Value; jobs.RemoveFirst(); } }
+                if (j == null) { Thread.Sleep(30); continue; }
+                if (up == null) { try { up = new Uprighter(); } catch (Exception) { up = null; } }
+                try { j(up); } catch (Exception) { }
+            }
+        }
+        void Ui1(Action a) { try { if (!closing) BeginInvoke(a); } catch (InvalidOperationException) { } }
+
+        /// <summary>Detects photos in a scan, or only rebuilds thumbnails if it is already done.</summary>
+        void Queue(ScanItem s, bool now)
+        {
+            int ver = ++s.Version, sp = split.Value, tr = trim.Value; bool redo = !s.Done || now; var keep = s.Boxes.Select(ScanCanvas.Copy).ToList();
+            pending++; total++; bar.Visible = true;
+            Action<Uprighter> job = up =>
+            {
+                List<PhotoBox> r = null; string err = null;
+                try
+                {
+                    var im = WorkImage.Load(s.Path, 150); r = redo ? Detector.Find(im, sp, tr) : keep;
+                    using (var b = im.ToBitmap()) foreach (var x in r)
+                    {
+                        if (redo) { if (up != null) up.Apply(b, im.Scale, x); else x.NeedsCheck = true; }
+                        x.Thumb = Cropper.Render(b, im.Scale, x, 280, true);
+                    }
+                }
+                catch (Exception ex) { err = ex.Message; }
+                Ui1(() =>
+                {
+                    if (!scans.Contains(s)) return;
+                    pending--; if (pending <= 0) { pending = 0; total = 0; bar.Visible = false; }
+                    if (ver == s.Version)
+                    {
+                        s.Error = err;
+                        if (err == null)
+                        {
+                            if (redo) { s.Boxes = r; s.Done = true; s.Edited = false; s.NeedsSave = true; changed = true; }
+                            else for (int i = 0; i < s.Boxes.Count && i < r.Count; i++) s.Boxes[i].Thumb = r[i].Thumb;
+                        }
+                        QueueFaces(s); if (pending == 0) Rematch(); Row(s); if (s == cur) ShowBoxes(); if (tabs.SelectedIndex == 1) FillWall();
+                    }
+                    Status();
+                });
+            };
+            lock (jobs) { if (now) jobs.AddFirst(job); else jobs.AddLast(job); }
+        }
+
+        void Status()
+        {
+            int n = scans.Sum(s => s.Boxes.Count), chk = scans.Sum(s => s.Boxes.Count(b => b.NeedsCheck)), bad = scans.Count(s => s.Error != null);
+            if (total > 0) { bar.Maximum = total; bar.Value = Math.Max(0, Math.Min(total, total - pending)); }
+            if (saving) return;
+            status.Text = scans.Count == 0 ? "Open the folder with your scans to begin." :
+                (pending > 0 ? "Working: " + (total - pending) + " of " + total + " scans.  " : "") + (pending == 0 && facesLeft > 0 ? "Finding faces: " + facesLeft + " scans left.  " : "") + n + " photos found, " + chk + " worth checking." + (bad > 0 ? "  " + bad + " scans could not be read." : "") + "  Saves to: " + outDir;
+        }
+        void Row(ScanItem s)
+        {
+            int i = scans.IndexOf(s); if (i < 0 || i >= list.Items.Count) return; var it = list.Items[i]; bool w = s.Boxes.Any(b => b.NeedsCheck);
+            it.SubItems[1].Text = s.Error != null ? "error" : !s.Done ? "..." : s.Boxes.Count + (w ? "  check" : ""); it.ForeColor = s.Error != null ? Color.Salmon : !s.Done ? Ui.Dim : w ? Ui.Warn : Ui.Text;
+        }
+
+        // ---------- showing things ----------
+        ScanItem shown1, shown2;
+        void LoadInto(ScanCanvas c, ScanItem s, Action then)
+        {
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                Bitmap b = null; double k = 1; string err = null;
+                try { var im = WorkImage.Load(s.Path, c == editor ? 220 : 150); b = im.ToBitmap(); k = im.Scale; } catch (Exception ex) { err = ex.Message; }
+                Ui1(() =>
+                {
+                    if ((c == canvas ? shown1 : shown2) != s) { if (b != null) b.Dispose(); return; }
+                    if (c.Image != null) c.Image.Dispose(); c.Image = b; c.ImgScale = k; if (err != null) c.Message = "This scan could not be opened: " + err; then(); c.FitView();
+                });
+            });
+        }
+        void ShowScan(ScanItem s)
+        {
+            cur = s; canvas.Selected = null; ShowBoxes();
+            if (shown1 != s) { shown1 = s; LoadInto(canvas, s, () => { }); }
+        }
+        void ShowBoxes()
+        {
+            canvas.Boxes = cur.Boxes; if (!cur.Boxes.Contains(canvas.Selected)) canvas.Selected = null; canvas.Invalidate();
+            strip.SetItems(cur.Boxes.Select((b, i) => new GridEntry { Scan = cur, Box = b, Caption = (i + 1).ToString() }).ToList());
+        }
+        void FillWall()
+        {
+            var keep = wall.Current;
+            wall.SetItems(scans.SelectMany(s => s.Boxes.Select((b, i) => new GridEntry { Scan = s, Box = b, Caption = s.Name + " #" + (i + 1) }))
+                .Where(g => !onlyCheck.Checked || g.Box.NeedsCheck || (keep != null && g.Box == keep.Box)).ToList());
+            if (wall.Current == null && keep != null) ShowPhoto(); Status();
+        }
+        void OpenInReview(GridEntry g)
+        {
+            if (g == null) return; onlyCheck.Checked = false; tabs.SelectedIndex = 1; FillWall();
+            int i = wall.Items.FindIndex(x => x.Box == g.Box); if (i >= 0) wall.Go(i);
+        }
+        void Redraw(bool on)
+        {
+            if (on && (editor.Image == null || wall.Current == null)) return;
+            editor.DrawMode = on; editor.Focused1 = !on; redraw.Text = on ? "Cancel drawing" : "Edit crop: draw a new box"; editor.FitView();
+            if (on) status.Text = "Drag a box around this photo on the scan.";
+        }
+        void ClearBoxes()
+        {
+            if (cur == null || cur.Boxes.Count == 0) return; PushUndo(cur); cur.Boxes = new List<PhotoBox>(); cur.Edited = true; Touch(cur); drawBoxes.Checked = true;
+            status.Text = "Boxes cleared. Drag a box around each photo. Ctrl+Z brings the old ones back.";
+        }
+        void ShowPhoto()
+        {
+            if (editor.DrawMode) Redraw(false);
+            var g = wall.Current; if (g == null) { editor.Selected = null; editor.Boxes = new List<PhotoBox>(); shown2 = null; if (editor.Image != null) editor.Image.Dispose(); editor.Image = null; editor.Invalidate(); SetResult(null); return; }
+            editor.Boxes = g.Scan.Boxes; editor.Selected = g.Box; SyncTilt();
+            if (shown2 == g.Scan && editor.Image != null) { editor.FitView(); DrawResult(); }
+            else { shown2 = g.Scan; if (editor.Image != null) { editor.Image.Dispose(); editor.Image = null; } editor.Message = "Loading..."; editor.Invalidate(); SetResult(g.Box.Thumb == null ? null : new Bitmap(g.Box.Thumb)); LoadInto(editor, g.Scan, DrawResult); }
+        }
+        void SyncTilt() { loading = true; if (wall.Current != null) tilt.Value = Math.Max(-150, Math.Min(150, (int)Math.Round(-wall.Current.Box.Angle * 10))); tiltL.Text = "Straighten " + (tilt.Value / 10.0).ToString("0.0") + "°"; loading = false; }
+        void SetResult(Image i) { var o = result.Image; result.Image = i; if (o != null) o.Dispose(); }
+        void DrawResult() { if (editor.Image != null && editor.Selected != null) SetResult(Cropper.Render(editor.Image, editor.ImgScale, editor.Selected, Ui.S(560), true)); }
+
+        // ---------- editing ----------
+        void PushUndo(ScanItem s) { if (s != null) undo.Push(Tuple.Create(s, s.Boxes.Select(ScanCanvas.Copy).ToList(), s.Edited)); }
+        void Undo()
+        {
+            if (undo.Count == 0) return; var u = undo.Pop(); if (!scans.Contains(u.Item1)) return;
+            int at = wall.Current != null && wall.Current.Scan == u.Item1 ? u.Item1.Boxes.IndexOf(wall.Current.Box) : -1;
+            u.Item1.Boxes = u.Item2; u.Item1.Edited = u.Item3; Touch(u.Item1);
+            foreach (var b in u.Item2) if (b.Thumb == null) { Queue(u.Item1, false); break; }
+            if (at >= 0 && at < u.Item2.Count) { int i = wall.Items.FindIndex(x => x.Box == u.Item2[at]); if (i >= 0) wall.Go(i); }
+        }
+        void Touch(ScanItem s)
+        {
+            s.Version++; s.EditAt = DateTime.UtcNow; s.NeedsSave = true; changed = true; Row(s); if (s == cur) ShowBoxes(); if (tabs.SelectedIndex == 1) FillWall(); if (tabs.SelectedIndex == 2) { tagBox = null; FillTags(); } QueueFaces(s); Status();
+        }
+        void BoxChanged(ScanItem s, PhotoBox b)
+        {
+            if (s == null || b == null) return; b.NeedsCheck = false; b.FacesDone = false; s.Edited = true;
+            var c = tabs.SelectedIndex == 1 ? editor : canvas; if (c.Image != null) b.Thumb = Cropper.Render(c.Image, c.ImgScale, b, 280, true);
+            Touch(s); if (c == editor) DrawResult();
+        }
+        GridEntry Active() { return tabs.SelectedIndex == 2 ? tagWall.Current : tabs.SelectedIndex == 1 ? wall.Current : strip.Current; }
+        void Turn(int q)
+        {
+            var g = Active(); if (g == null) { status.Text = "Click a photo first."; return; }
+            PushUndo(g.Scan); g.Box.Turns = (g.Box.Turns + q) % 4; g.Box.NeedsCheck = false; g.Scan.Edited = true; if (!g.Box.Faces.Any(f => f.Known)) g.Box.FacesDone = false;
+            if (g.Box.Thumb != null) { var t = new Bitmap(g.Box.Thumb); t.RotateFlip(q == 1 ? RotateFlipType.Rotate90FlipNone : q == 2 ? RotateFlipType.Rotate180FlipNone : RotateFlipType.Rotate270FlipNone); g.Box.Thumb = t; }
+            Touch(g.Scan); if (tabs.SelectedIndex == 1) DrawResult();
+        }
+        void Remove()
+        {
+            var g = Active(); if (g == null) return; bool w = tabs.SelectedIndex == 1; int i = w ? wall.Items.IndexOf(g) : -1;
+            PushUndo(g.Scan); g.Scan.Boxes.Remove(g.Box); g.Scan.Edited = true; Touch(g.Scan); if (w && wall.Items.Count > 0) wall.Go(Math.Min(i, wall.Items.Count - 1)); status.Text = "Photo removed from the results. Ctrl+Z brings it back.";
+        }
+        void Ok()
+        {
+            var g = wall.Current; if (g == null) { wall.Go(0); return; }
+            int i = wall.Items.IndexOf(g); if (g.Box.NeedsCheck) { PushUndo(g.Scan); g.Box.NeedsCheck = false; g.Scan.Edited = true; Row(g.Scan); changed = true; }
+            if (i + 1 < wall.Items.Count) { wall.Go(i + 1); if (onlyCheck.Checked) FillWall(); } else { status.Text = "That was the last photo."; wall.Invalidate(); }
+        }
+        void Redetect()
+        {
+            if (cur == null) return;
+            if (cur.Edited && MessageBox.Show(this, "This replaces the changes you made by hand on this scan. Continue?", Text, MessageBoxButtons.YesNo) == DialogResult.No) return;
+            PushUndo(cur); Queue(cur, true);
+        }
+        void ApplyAll()
+        {
+            if (scans.Count == 0) return; int hand = scans.Count(s => s.Edited);
+            if (MessageBox.Show(this, "Detect the photos again in all " + (scans.Count - hand) + " scans with these slider settings?" + (hand > 0 ? "\n\nThe " + hand + " scans you fixed by hand stay as they are." : ""), Text, MessageBoxButtons.YesNo) == DialogResult.No) return;
+            lock (jobs) jobs.Clear(); pending = 0; total = 0;
+            foreach (var s in scans) { if (s.Edited) { if (s.Boxes.Any(b => b.Thumb == null)) Queue(s, false); } else { s.Done = false; Row(s); Queue(s, false); } }
+            Status();
+        }
+
+        // ---------- saving ----------
+        void SaveAll()
+        {
+            if (saving) { if (quiet) saveAllNext = true; else stopSave = true; return; }
+            if (scans.Count == 0) return;
+            if (pending > 0) { MessageBox.Show(this, "The scans are still being processed. Save once that has finished.", Text); return; }
+            var todo = scans.Where(s => s.Done && s.NeedsSave).ToList();
+            if (todo.Count == 0) { MessageBox.Show(this, "Everything is already saved in:\n" + outDir, Text); return; }
+            Save(todo, false);
+        }
+        // Scans you changed, or that were saved before, are written again a moment after the last change.
+        void AutoSave(bool now)
+        {
+            if (!autoSave.Checked || saving || scans.Count == 0) return;
+            var todo = scans.Where(s => s.Done && s.NeedsSave && (s.Edited || s.Saved.Count > 0) && s.Error == null && (now || (DateTime.UtcNow - s.EditAt).TotalSeconds > 2.5)).ToList();
+            if (todo.Count > 0) Save(todo, true);
+        }
+        void Save(List<ScanItem> todo, bool silent)
+        {
+            var plan = todo.Select(s => new { S = s, Ver = s.Version, Boxes = s.Boxes.Select(ScanCanvas.Copy).ToList(), Old = s.Saved.ToList() }).ToList();
+            var claimed = new HashSet<string>(scans.SelectMany(s => s.Saved), StringComparer.OrdinalIgnoreCase); string dir = outDir;
+            try { Directory.CreateDirectory(dir); } catch (Exception ex) { autoSave.Checked = false; MessageBox.Show(this, "The save folder can't be created.\n\n" + ex.Message, Text); return; }
+            saving = true; quiet = silent; stopSave = false; if (!silent) { saveBtn.Text = "Stop saving"; bar.Visible = true; bar.Maximum = plan.Count; bar.Value = 0; } int done = 0, photos = 0, next = -1; var errors = new List<string>();
+            int threads = Math.Max(1, Math.Min(3, Environment.ProcessorCount / 4)), left = threads;
+            for (int t = 0; t < threads; t++) new Thread(() =>
+            {
+                int k;
+                while (!stopSave && (k = Interlocked.Increment(ref next)) < plan.Count)
+                {
+                    var p = plan[k]; var names = new List<string>(); string err = null;
+                    try
+                    {
+                        if (p.Boxes.Count > 0) using (var fs = new FileStream(p.S.Path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) using (var src = new Bitmap(fs))
+                        {
+                            float dpi = src.HorizontalResolution > 1 ? src.HorizontalResolution : 300;
+                            for (int i = 0; i < p.Boxes.Count; i++)
+                            {
+                                string n = p.S.Name + "_" + (i + 1).ToString("00") + ".jpg"; int extra = 1;
+                                // Never write over a file this program did not make for this scan.
+                                lock (claimed) { while (!p.Old.Contains(n, StringComparer.OrdinalIgnoreCase) && (claimed.Contains(n) || File.Exists(Path.Combine(dir, n)))) n = p.S.Name + "_" + (i + 1).ToString("00") + " (" + (++extra) + ").jpg"; claimed.Add(n); }
+                                using (var o = Cropper.Render(src, 1, p.Boxes[i], 0, true)) Cropper.SaveJpeg(o, Path.Combine(dir, n), dpi, p.Boxes[i]);
+                                names.Add(n); Interlocked.Increment(ref photos);
+                            }
+                        }
+                        // Remove our own earlier output for photos that no longer exist.
+                        foreach (var o in p.Old.Except(names, StringComparer.OrdinalIgnoreCase)) { string f = Path.Combine(dir, o); if (File.Exists(f)) File.Delete(f); }
+                    }
+                    catch (Exception ex) { err = p.S.Name + ": " + ex.Message; }
+                    Ui1(() =>
+                    {
+                        done++; if (!silent) bar.Value = Math.Min(bar.Maximum, done); if (!silent) status.Text = "Saving: " + done + " of " + plan.Count + " scans, " + photos + " photos.";
+                        if (err != null) { errors.Add(err); p.S.Saved = p.Old.Union(names).ToList(); } else { p.S.Saved = names; if (p.S.Version == p.Ver) p.S.NeedsSave = false; }
+                        changed = true;
+                    });
+                }
+                if (Interlocked.Decrement(ref left) == 0) Ui1(() =>
+                {
+                    saving = false; quiet = false; if (!silent) { bar.Visible = pending > 0; saveBtn.Text = "Save all photos"; } SaveProgress(); Status();
+                    if (silent)
+                    {
+                        if (errors.Count > 0) { autoSave.Checked = false; Enabled = true; closeNext = false; MessageBox.Show(this, "Automatic saving was turned off because of a problem:\n" + string.Join("\n", errors.Take(8)), Text); return; }
+                        status.Text = "Saved your changes (" + photos + " photos).  Saves to: " + dir;
+                        if (closeNext) { Close(); return; }
+                        if (saveAllNext) { saveAllNext = false; SaveAll(); }
+                        return;
+                    }
+                    string m = (stopSave ? "Stopped. " : "") + photos + " photos saved in:\n" + dir + (errors.Count > 0 ? "\n\n" + errors.Count + " scans had a problem:\n" + string.Join("\n", errors.Take(8)) : "");
+                    if (MessageBox.Show(this, m + "\n\nOpen the folder?", Text, MessageBoxButtons.YesNo) == DialogResult.Yes) System.Diagnostics.Process.Start("explorer.exe", "\"" + dir + "\"");
+                });
+            }) { IsBackground = true }.Start();
+        }
+
+        protected override bool ProcessCmdKey(ref Message m, Keys k)
+        {
+            if (tabs.SelectedIndex == 2) return base.ProcessCmdKey(ref m, k);      // letters belong to the text boxes here
+            if (k == (Keys.Control | Keys.Z)) { Undo(); return true; }
+            if (!(ActiveControl is TrackBar) || k == Keys.Space)
+            {
+                if (k == Keys.R) { Turn(1); return true; }
+                if (k == Keys.L) { Turn(3); return true; }
+                if (k == Keys.U) { Turn(2); return true; }
+                if (k == Keys.Delete) { if (tabs.SelectedIndex == 0 && canvas.Selected != null) strip.Current = strip.Items.FirstOrDefault(i => i.Box == canvas.Selected); Remove(); return true; }
+                if (k == Keys.Escape && editor.DrawMode) { Redraw(false); return true; }
+                if (k == Keys.Space && tabs.SelectedIndex == 1) { Ok(); return true; }
+            }
+            return base.ProcessCmdKey(ref m, k);
+        }
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+        [STAThread]
+        static void Main(string[] a)
+        {
+            SetProcessDPIAware(); Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
+            using (var g = Graphics.FromHwnd(IntPtr.Zero)) Ui.K = g.DpiX / 96f;
+            Application.ThreadException += (s, e) => MessageBox.Show("Something went wrong, but your scans are untouched.\n\n" + e.Exception.Message, "VibeCropper");
+            Application.Run(new MainForm(a.Length > 0 ? a[0] : null));
+        }
+    }
+}
